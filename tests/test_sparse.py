@@ -9,13 +9,22 @@ import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
 from problems import PROBLEMS, laplacian
+from scipy.sparse.linalg import gmres, spilu
 
 import homotopylib
 from homotopylib import fixed_point, root, track_curve
 from homotopylib._homotopy import Homotopy, Kind, Linearization
 from homotopylib._numdiff import METHODS, Sparsity
 from homotopylib._result import SolveFailure, Status
-from homotopylib._sparse import AugmentedPattern, LinearSystem, SparseCorrector
+from homotopylib._sparse import (
+    AugmentedPattern,
+    DirectSolver,
+    IterativeSolver,
+    LinearSystem,
+    SparseCorrector,
+    bandwidth_order,
+    minimum_degree_order,
+)
 
 REFERENCE = json.loads((Path(__file__).parent / "reference" / "hompack.json").read_text())
 SPARSE = [problem for problem in PROBLEMS.values() if problem.sparsity is not None]
@@ -319,7 +328,7 @@ def test_tangent_orthogonal_to_the_previous_one():
         return np.array([1.0, 0.0]), sp.csr_array([[0.0, 0.0], [-1.0, 1.0]])
 
     homotopy = Homotopy(Kind.CURVE, lambda lam, x: x, rho_jac, np.zeros(2))
-    corrector = SparseCorrector(homotopy)
+    corrector = SparseCorrector(homotopy, DirectSolver())
     yp = corrector.tangent(np.zeros(3), np.array([1.0, 0.0, 0.0]))
     assert_allclose(
         yp * np.sign(yp[1]), np.array([0.0, 1.0, 1.0]) / np.sqrt(2), atol=1e-15
@@ -356,7 +365,7 @@ def test_augmented_matrix():
     dense = rng.normal(size=(n, n)) * (rng.random((n, n)) < 0.1)
     matrix = sp.csc_array(dense)
     drho_dlam, last_row = rng.normal(size=n), rng.normal(size=n + 1)
-    pattern = AugmentedPattern(matrix)
+    pattern = AugmentedPattern(matrix, minimum_degree_order)
     result, size = pattern.assemble(Linearization(drho_dlam, matrix, -0.5, 1.0), last_row)
 
     full = np.zeros((n + 1, n + 1))
@@ -373,7 +382,7 @@ def test_augmented_matrix():
 def test_order_reduces_the_fill_in():
     """The factors of a large problem in two dimensions stay sparse."""
     matrix = sp.csc_array(laplacian(40, 2))
-    pattern = AugmentedPattern(matrix)
+    pattern = AugmentedPattern(matrix, minimum_degree_order)
     n = matrix.shape[0]
     augmented, _ = pattern.assemble(
         Linearization(np.ones(n), matrix, 1.0, 0.0), np.ones(n + 1)
@@ -428,3 +437,294 @@ def test_inaccurate_solution_is_rejected(monkeypatch):
         system.solve(np.ones(3))
     assert failure.value.status is Status.LINEAR_FAILED
     assert system._full_pivoting
+
+
+# Iterative linear solver
+
+
+@pytest.mark.parametrize("problem", SPARSE, ids=lambda problem: problem.name)
+def test_iterative_solver(problem):
+    """The path is that of hompack with GMRES, and the solution that of `'direct'`."""
+    reference = REFERENCE["problems"][problem.name]["iterative"]
+    result = solve(problem, jac=problem.jac, linear_solver="iterative")
+    assert result.success
+    assert (result.nit, result.nfev) == (reference["nit"], reference["nfev"])
+    # Systems that are not solved accurately can need one more iteration
+    assert_allclose(result.njev, reference["njev"], atol=1 + reference["njev"] // 100)
+    expected = solve(problem, jac=problem.jac)
+    assert_allclose(result.x, expected.x, rtol=1e-8, atol=1e-9)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_iterative_solver_with_approximated_jacobian(method):
+    """The iterative solver works with every source of the Jacobian."""
+    expected = root(fun, np.zeros(N), jac=jac)
+    result = root(
+        fun, np.zeros(N), jac=method, jac_sparsity=MATRIX, linear_solver="iterative"
+    )
+    assert result.success
+    assert_allclose(result.x, expected.x, rtol=1e-8)
+
+
+def test_iterative_solver_in_three_dimensions():
+    """A larger problem takes the steps of the direct solver."""
+    matrix = laplacian(12, 3)
+    n = matrix.shape[0]
+
+    def f(x):
+        return matrix @ x - np.exp(x) / 13**2
+
+    def f_jac(x):
+        return matrix - sp.diags_array(np.exp(x) / 13**2)
+
+    direct = root(f, np.zeros(n), jac=f_jac)
+    iterative = root(f, np.zeros(n), jac=f_jac, linear_solver="iterative")
+    assert iterative.success
+    assert abs(iterative.nit - direct.nit) <= 1
+    assert_allclose(iterative.x, direct.x, atol=1e-9)
+
+
+def test_invalid_linear_solver():
+    """Unknown names, and iterative solvers of dense problems, are rejected."""
+    name: Any = "gmres"
+    with pytest.raises(ValueError, match="`linear_solver` must be one of"):
+        root(fun, np.zeros(N), jac_sparsity=MATRIX, linear_solver=name)
+    with pytest.raises(ValueError, match="requires a sparse Jacobian"):
+        root(fun, np.zeros(N), linear_solver="iterative")
+
+
+@pytest.mark.parametrize(
+    ("linear_solver", "options", "error", "match"),
+    [
+        ("direct", {"drop_tol": 0.1}, ValueError, "has no options"),
+        ("iterative", {"tol": 0.1}, ValueError, r"Unknown options .*\['tol'\]"),
+        ("iterative", [("drop_tol", 0.1)], TypeError, "must be a dictionary"),
+        ("iterative", {"drop_tol": -0.1}, ValueError, "`drop_tol`"),
+        ("iterative", {"drop_tol": np.nan}, ValueError, "`drop_tol`"),
+        ("iterative", {"fill_factor": 0.5}, ValueError, "`fill_factor`"),
+        ("iterative", {"fill_factor": np.inf}, ValueError, "`fill_factor`"),
+        ("iterative", {"restart": 0}, ValueError, "`restart`"),
+        ("iterative", {"restart": 1.5}, TypeError, "integer"),
+    ],
+)
+def test_invalid_linear_solver_options(linear_solver, options, error, match):
+    """Options are checked before the functions of the user are called."""
+
+    def not_called(x):
+        raise AssertionError
+
+    with pytest.raises(error, match=match):
+        root(
+            not_called,
+            np.zeros(N),
+            jac=not_called,
+            linear_solver=linear_solver,
+            linear_solver_options=options,
+        )
+
+
+def test_linear_solver_options(monkeypatch):
+    """The options reach the functions of SciPy, and the solution is the same."""
+    used = []
+
+    def record(function, names):
+        def wrapper(*args, **kwargs):
+            used.append({name: kwargs[name] for name in names})
+            return function(*args, **kwargs)
+
+        return wrapper
+
+    module = "homotopylib._sparse"
+    monkeypatch.setattr(f"{module}.spilu", record(spilu, ["drop_tol", "fill_factor"]))
+    monkeypatch.setattr(f"{module}.gmres", record(gmres, ["restart"]))
+    options = {"drop_tol": 1e-3, "fill_factor": 5, "restart": 7}
+    result = root(
+        fun,
+        np.zeros(N),
+        jac=jac,
+        linear_solver="iterative",
+        linear_solver_options=options,
+    )
+    assert_allclose(result.x, root(fun, np.zeros(N), jac=jac).x, rtol=1e-8)
+    assert {"drop_tol": 1e-3, "fill_factor": 5} in used
+    assert {"restart": 7} in used
+
+
+@pytest.mark.parametrize("linear_solver", ["direct", "iterative"])
+def test_empty_linear_solver_options(linear_solver):
+    """No options, or an empty dictionary, give the defaults."""
+    results = [
+        root(
+            fun,
+            np.zeros(N),
+            jac=jac,
+            linear_solver=linear_solver,
+            linear_solver_options=options,
+        )
+        for options in (None, {})
+    ]
+    assert_array_equal(results[0].x, results[1].x)
+
+
+def test_curve_and_fixed_point_linear_solver_options():
+    """The other functions accept the options too."""
+    options = {"restart": 10}
+    curve = track_curve(
+        lambda lam, x: x**3 + MATRIX @ x - lam,
+        np.zeros(N),
+        jac_sparsity=MATRIX,
+        linear_solver="iterative",
+        linear_solver_options=options,
+    )
+    point = fixed_point(
+        lambda x: x - 0.1 * fun(x),
+        np.zeros(N),
+        jac_sparsity=MATRIX,
+        linear_solver="iterative",
+        linear_solver_options=options,
+    )
+    assert_allclose(curve.x, point.x, rtol=1e-8)
+
+
+def test_unsolvable_systems_reduce_the_step(monkeypatch):
+    """The step size is reduced before the solve ends with a failure."""
+    calls = []
+
+    def fail_after_the_first(self, matrix, b, guess, limit):
+        calls.append(1)
+        if len(calls) == 1:
+            return original(self, matrix, b, guess, limit)
+        return None, limit
+
+    original = IterativeSolver._iterate
+    monkeypatch.setattr(IterativeSolver, "_iterate", fail_after_the_first)
+    result = root(fun, np.zeros(N), jac=jac, linear_solver="iterative")
+    assert (result.status, result.nit) == (-7, 0)
+    assert "try 'direct'" in result.message
+    assert len(calls) > 20
+
+
+def test_unknown_without_effect():
+    """A column of zeros is a loss of rank."""
+    matrix = sp.csc_array((np.array([1.0, 0.0]), [0, 1], [0, 1, 2]), shape=(2, 2))
+    with pytest.raises(SolveFailure) as failure:
+        IterativeSolver().solve(matrix, np.ones(2))
+    assert failure.value.status is Status.RANK_LOSS
+
+
+def test_equation_of_zeros_with_the_iterative_solver():
+    """An equation of zeros is a loss of rank for both solvers."""
+    result = track_curve(
+        lambda lam, x: x - lam,
+        np.zeros(2),
+        jac=lambda lam, x: (np.zeros(2), sp.csr_array([[1.0, 0.0], [0.0, 0.0]])),
+        linear_solver="iterative",
+    )
+    assert (result.status, result.nit) == (-3, 0)
+
+
+def random_system(n, seed=0):
+    """Create a sparse system that is easy to solve, and its solution."""
+    rng = np.random.default_rng(seed)
+    dense = rng.normal(size=(n, n)) * (rng.random((n, n)) < 0.05) + 4 * np.eye(n)
+    x = rng.normal(size=n)
+    return sp.csc_array(dense), x
+
+
+def test_iterative_solver_accuracy():
+    """Systems with a guess, which define the tangent, are solved more accurately."""
+    matrix, x = random_system(200)
+    b = matrix @ x
+    solver = IterativeSolver()
+    step = solver.solve(matrix, b)
+    assert_allclose(step, x, atol=1e-4)
+    tangent = solver.solve(matrix, b, np.zeros(200))
+    assert_allclose(tangent, x, atol=1e-6)
+    # Nothing to do if the guess is good
+    assert_array_equal(solver.solve(matrix, b, x), x)
+
+
+def test_preconditioner_is_reused(monkeypatch):
+    """A new factorization is computed only if the matrix changes much."""
+    count = []
+    original = IterativeSolver._factorize
+    monkeypatch.setattr(
+        IterativeSolver,
+        "_factorize",
+        lambda self, matrix: (count.append(1), original(self, matrix))[1],
+    )
+    solver = IterativeSolver()
+    matrix, x = random_system(200)
+    for i in range(5):
+        solver.solve(matrix * (1 + 1e-3 * i), matrix @ x)
+    assert len(count) == 1
+
+    # It is of no use for a matrix that is not similar
+    other = sp.csc_array(laplacian(200, 1))
+    for _ in range(3):
+        solution = solver.solve(other, other @ x)
+    assert len(count) == 2
+    assert_allclose(other @ solution, other @ x, atol=1e-4)
+
+
+def test_iterative_solver_scaling():
+    """Neither the units of the equations nor those of the unknowns matter."""
+    matrix, x = random_system(200)
+    rng = np.random.default_rng(6)
+    rows = 10.0 ** rng.integers(-6, 7, size=200)
+    columns = 10.0 ** rng.integers(-6, 7, size=200)
+    scaled = sp.csc_array(sp.diags_array(rows) @ matrix @ sp.diags_array(columns))
+    solution = IterativeSolver().solve(scaled, scaled @ (x / columns))
+    # The tolerance is that of the residual, relative to the right-hand side
+    assert_allclose(solution * columns, x, atol=1e-3)
+
+
+def test_limit_of_iterations(monkeypatch):
+    """The limit increases after failures, and does not apply to the final search."""
+    limits = []
+
+    def record(self, matrix, b, guess, limit):
+        limits.append(limit)
+        return (None, limit) if guess is None else (b, 70)
+
+    monkeypatch.setattr(IterativeSolver, "_iterate", record)
+    solver = IterativeSolver()
+    matrix, x = random_system(20)
+    for _ in range(3):
+        with pytest.raises(SolveFailure):
+            solver.solve(matrix, x)
+        solver.forget()
+    assert limits == [100, 200, 400]
+    # A new point of the curve, which needed 70 iterations
+    solver.solve(matrix, x, x)
+    solver.forget()
+    with pytest.raises(SolveFailure):
+        solver.solve(matrix, x)
+    assert limits[-1] == 350
+    solver.forget()
+    solver.begin_final_search()
+    with pytest.raises(SolveFailure):
+        solver.solve(matrix, x)
+    assert limits[-1] == IterativeSolver.MAX_LIMIT
+
+
+def test_failed_incomplete_factorization(monkeypatch):
+    """A failure of the preconditioner is a failure of the linear solver."""
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("Factor is exactly singular")
+
+    monkeypatch.setattr("homotopylib._sparse.spilu", fail)
+    with pytest.raises(SolveFailure) as failure:
+        IterativeSolver().solve(*random_system(20))
+    assert failure.value.status is Status.LINEAR_FAILED
+
+
+@pytest.mark.parametrize("find_order", [minimum_degree_order, bandwidth_order])
+def test_orders_are_permutations(find_order):
+    """Every row appears once, also if the matrix has separate or empty parts."""
+    rng = np.random.default_rng(5)
+    for density in (0.0, 0.02, 0.5):
+        rows, columns = np.nonzero(rng.random((60, 60)) < density)
+        order = find_order(60, rows, columns)
+        assert_array_equal(np.sort(order), np.arange(60))
