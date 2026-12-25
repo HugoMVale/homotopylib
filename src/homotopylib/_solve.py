@@ -10,6 +10,7 @@ import numpy as np
 from numpy.typing import ArrayLike
 from scipy.optimize import OptimizeResult, OptimizeWarning
 
+from homotopylib._autodiff import LIBRARIES, differentiate
 from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind
 from homotopylib._numdiff import METHODS, Sparsity
@@ -17,7 +18,7 @@ from homotopylib._numerics import EPS
 from homotopylib._result import MESSAGES, Status
 from homotopylib._sparse import SparseCorrector
 from homotopylib._tracker import Settings, Tracker
-from homotopylib._typing import DifferenceMethod, F64Array, SparseLike
+from homotopylib._typing import F64Array, JacobianMethod, SparseLike
 
 
 def _validate_x0(x0: ArrayLike) -> F64Array:
@@ -98,7 +99,7 @@ def _solve(
     fun: Callable[..., ArrayLike],
     x0: ArrayLike,
     args: Any,
-    jac: Callable[..., Any] | DifferenceMethod | None,
+    jac: Callable[..., Any] | JacobianMethod | None,
     jac_sparsity: SparseLike | None,
     callback: Callable[[OptimizeResult], object] | None,
     **options: Any,
@@ -109,8 +110,8 @@ def _solve(
         raise TypeError(f"`{name}` must be callable.")
     if jac is None:
         jac = "2-point"
-    if not callable(jac) and not (isinstance(jac, str) and jac in METHODS):
-        names = ", ".join(map(repr, METHODS))
+    if not callable(jac) and not (isinstance(jac, str) and jac in METHODS + LIBRARIES):
+        names = ", ".join(map(repr, METHODS + LIBRARIES))
         raise ValueError(f"`jac` must be callable, None, or one of: {names}.")
     if callback is not None and not callable(callback):
         raise TypeError("`callback` must be callable or None.")
@@ -122,6 +123,9 @@ def _solve(
     sparsity = None
     if jac_sparsity is not None and not callable(jac):
         sparsity = Sparsity(jac_sparsity, x.size)
+    if jac == "jax" or jac == "autograd":
+        fun, jac = differentiate(jac, kind, fun, args, x.size, sparsity)
+        args = ()
 
     homotopy = Homotopy(kind, fun, jac, x, args, sparsity)
     corrector = SparseCorrector(homotopy) if homotopy.sparse else DenseCorrector(homotopy)
@@ -147,6 +151,15 @@ def _solve(
     tracker = Tracker(corrector, x, settings, None if callback is None else report)
     status = tracker.run()
 
+    if homotopy.low_precision:
+        name = "rho" if kind is Kind.CURVE else "fun"
+        warnings.warn(
+            f"`{name}` returns numbers with less than double precision, so the solution "
+            "is less accurate than the tolerances. If it uses JAX, enable double "
+            "precision with `jax.config.update('jax_enable_x64', True)`.",
+            OptimizeWarning,
+            stacklevel=3,
+        )
     if tracker.rtol > settings.rtol or tracker.atol > settings.atol:
         warnings.warn(
             "The requested tolerances could not be achieved, and were increased to "
@@ -169,7 +182,7 @@ def root(
     x0: ArrayLike,
     args: Any = (),
     *,
-    jac: Callable[..., SparseLike] | DifferenceMethod | None = None,
+    jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
@@ -200,7 +213,7 @@ def root(
         Starting point, of shape (n,).
     args : tuple, optional
         Extra arguments of `fun` and `jac`.
-    jac : callable or {'2-point', '3-point', 'cs'}, optional
+    jac : callable or {'2-point', '3-point', 'cs', 'jax', 'autograd'}, optional
         Jacobian of `fun`, or the way to approximate it:
 
         * callable : function ``jac(x, *args)`` that returns an array of shape (n, n). Its
@@ -213,12 +226,18 @@ def root(
         * 'cs' : complex step, as accurate as an analytical Jacobian, with ``n``
           evaluations. `fun` must be analytic, and also work for complex ``x``; for
           example, it must not use ``abs`` or the real part of a number.
+        * 'jax' : automatic differentiation with JAX, which must be installed and use
+          double precision. `fun` must use ``jax.numpy``. It is compiled, so it must not
+          have side effects.
+        * 'autograd' : automatic differentiation with autograd, which must be installed.
+          `fun` must use ``autograd.numpy``.
     jac_sparsity : {array_like, sparse array}, optional
         Sparsity pattern of the Jacobian, of shape (n, n), used to approximate it with few
         evaluations of `fun`. An element of the Jacobian can be different from zero where
         this matrix has a nonzero or, if it is sparse, a stored element. The solver then
-        uses sparse linear algebra. It has no effect if `jac` is callable: what `jac`
-        returns determines whether the Jacobian is sparse.
+        uses sparse linear algebra. Automatic differentiation uses the pattern too.
+        It has no effect if `jac` is callable: what `jac` returns determines whether the
+        Jacobian is sparse.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -281,7 +300,8 @@ def root(
             Number of evaluations of `fun`, including those that approximate the
             Jacobian.
         njev : int
-            Number of evaluations of `jac`; zero if it is approximated.
+            Number of evaluations of `jac`, or of the Jacobian by automatic
+            differentiation; zero if it is approximated.
         rtol : float
             Relative tolerance in effect at the end of the solve.
         atol : float
@@ -290,7 +310,8 @@ def root(
     Warns
     -----
     OptimizeWarning
-        If the tolerances could not be achieved and were increased.
+        If the tolerances could not be achieved and were increased, or if `fun` returns
+        numbers with less than double precision.
 
     See Also
     --------
@@ -316,6 +337,10 @@ def root(
     For large problems, a sparse Jacobian saves much time and memory. The linear systems
     are solved with a sparse LU factorization, whose cost depends on the structure of the
     Jacobian: it is low for problems in one or two dimensions, and high in three.
+
+    With ``jac='jax'``, compiling `fun` and its Jacobian takes a fraction of a second at
+    every solve. To solve many problems, compile them once and pass the results:
+    ``root(jax.jit(fun), x0, jac=jax.jit(jax.jacfwd(fun)))``.
 
     Convergence is judged by the length of the last correction, not by the value of `fun`.
     If `fun` is noisy, the solution cannot be more accurate than the noise allows, even if
@@ -389,7 +414,7 @@ def fixed_point(
     x0: ArrayLike,
     args: Any = (),
     *,
-    jac: Callable[..., SparseLike] | DifferenceMethod | None = None,
+    jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
@@ -419,7 +444,7 @@ def fixed_point(
         Starting point, of shape (n,).
     args : tuple, optional
         Extra arguments of `fun` and `jac`.
-    jac : callable or {'2-point', '3-point', 'cs'}, optional
+    jac : callable or {'2-point', '3-point', 'cs', 'jax', 'autograd'}, optional
         Jacobian ``jac(x, *args)`` of `fun`, of shape (n, n), or the way to approximate
         it; see `root`. The default is '2-point'.
     jac_sparsity : {array_like, sparse array}, optional
@@ -494,7 +519,7 @@ def track_curve(
     x0: ArrayLike,
     args: Any = (),
     *,
-    jac: Callable[..., tuple[ArrayLike, SparseLike]] | DifferenceMethod | None = None,
+    jac: Callable[..., tuple[ArrayLike, SparseLike]] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
@@ -522,7 +547,7 @@ def track_curve(
         Solution at ``lam = 0``, of shape (n,).
     args : tuple, optional
         Extra arguments of `rho` and `jac`.
-    jac : callable or {'2-point', '3-point', 'cs'}, optional
+    jac : callable or {'2-point', '3-point', 'cs', 'jax', 'autograd'}, optional
         Jacobian of `rho`, or the way to approximate it; see `root`. The function
         ``jac(lam, x, *args)`` must return a tuple ``(drho_dlam, drho_dx)`` with the
         derivatives with respect to ``lam``, of shape (n,), and to ``x``, of shape (n, n),

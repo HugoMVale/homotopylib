@@ -119,9 +119,9 @@ NumPy and SciPy cannot differentiate a function themselves, so AD needs a librar
    `root(f, x0, jac=jax.jacfwd(f))`. Tested in the prototype with JAX and autograd,
    on the Watson problem only: same steps as with the analytical Jacobian.
 2. **`jac='jax'` and `jac='autograd'`** as a convenience. The library is imported only when
-   requested, and is never a required dependency. This adds what a user would otherwise have
-   to write: compilation, joint derivatives in `(lam, x)` for `track_curve`, and compressed
-   sparse Jacobians.
+   requested, and is never a required dependency. This adds what a user would otherwise have to
+   write: compilation (JAX), joint derivatives in `(lam, x)` for `track_curve`, and
+   compressed sparse Jacobians if `jac_sparsity` is given.
 3. **No silent guessing.** AD is used only when asked for. If the function does not support it
    (JAX rejects plain NumPy code), the error says so. Falling back to finite differences
    unannounced would hide a loss of accuracy.

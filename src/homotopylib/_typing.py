@@ -12,6 +12,12 @@ type F64Array = NDArray[np.float64]
 type DifferenceMethod = Literal["2-point", "3-point", "cs"]
 """Way of approximating a Jacobian from the values of a function."""
 
+type AutodiffLibrary = Literal["jax", "autograd"]
+"""Library for automatic differentiation."""
+
+type JacobianMethod = DifferenceMethod | AutodiffLibrary
+"""Way of obtaining a Jacobian without a function of the user."""
+
 type SparseMatrix = sp.sparray | sp.spmatrix
 """Any sparse array or matrix of SciPy."""
 

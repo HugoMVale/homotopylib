@@ -21,7 +21,7 @@
 Use Python 3.12 or newer and `uv`:
 
 ```sh
-uv sync
+uv sync                      # add `--group autodiff` to test with JAX and autograd
 uv run pytest
 uv run ruff check .
 uv run ruff format --check .

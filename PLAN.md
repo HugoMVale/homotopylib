@@ -3,7 +3,7 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** M4 is in review.
+**Current state:** M5 is in review.
 
 ## How it works
 
@@ -19,8 +19,8 @@ This file is the single place where progress is tracked. The design is in
 | M1 Project setup | M0 | done |
 | M2 Dense solver (`qf`) | M1 | done |
 | M3 Finite differences and curve tracking | M2 | done |
-| M4 Sparse solver (`qs`) | M3 | in review |
-| M5 Automatic differentiation | M4 | not started |
+| M4 Sparse solver (`qs`) | M3 | done |
+| M5 Automatic differentiation | M4 | in review |
 | M6 Performance, documentation, release 0.1 | M5 | not started |
 
 ## M0 Design and plan
@@ -76,11 +76,11 @@ singular Jacobian is reported as rank loss.
 
 ## M5 Automatic differentiation
 
-- [ ] `'jax'`: dense, sparse and `track_curve`; error if 64-bit mode is off
-- [ ] `'autograd'`
-- [ ] Clear errors for a missing library and for functions that cannot be differentiated
-- [ ] Warning for functions that return `float32`
-- [ ] Separate CI job; the main test suite runs without AD libraries
+- [x] `'jax'`: dense, sparse and `track_curve`; error if 64-bit mode is off
+- [x] `'autograd'`
+- [x] Clear errors for a missing library and for functions that cannot be differentiated
+- [x] Warning for functions that return `float32`
+- [x] Separate CI job; the main test suite runs without AD libraries
 
 **Done when** AD takes the same steps as an analytical Jacobian on every parity problem that can
 be written for the library.
@@ -121,3 +121,5 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | `jac_sparsity` only affects approximated Jacobians; what a callable `jac` returns decides if the solver is sparse | As in `solve_ivp`; a sparse `jac` does not need the pattern twice |
 | 2026-12-25 | A callable `jac` is evaluated before `fun` at the starting point | It tells whether the Jacobian is sparse; the value is reused, so it costs nothing |
 | 2026-12-25 | Rank loss is detected with an additional solve, not from the pivots | It is what hompack does, and it is cheaper and more reliable |
+| 2026-12-25 | With `jac='jax'`, `fun` is compiled too, and again at every solve | Evaluating JAX functions without compiling them is slow; a cache could use outdated values of variables that `fun` reads |
+| 2026-12-25 | With `jac='autograd'`, a function that returns an array of Python objects is an error | autograd would silently return a Jacobian of zeros |
