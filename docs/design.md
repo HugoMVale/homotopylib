@@ -90,7 +90,7 @@ track_curve(rho, x0, args=(), *, ...same keywords...) -> OptimizeResult
 
 - `status` is an `int`: 0 for success, negative for failures. Each failure of hompack keeps
   its own code: step limit (-1), lost curve (-2), rank loss (-3), corrector failure (-4),
-  non-finite value (-5) and stopped by the callback (-6).
+  non-finite value (-5), stopped by the callback (-6) and linear system not solved (-7).
 - `nfev` includes the evaluations made for finite differences, as in hompack.
 - Numerical failures are reported in the result. Invalid arguments raise. Exceptions raised by
   user functions propagate unchanged.
@@ -165,11 +165,13 @@ code is integrated there.
   does not need `jac_sparsity`.
 - Diagonal pivots are preferred, to limit fill-in. The backward error of each solution is
   checked, and the matrix is factorized again with full partial pivoting if it is too large.
+  If that does not help either, the step size is reduced, and status -7 is the last resort.
 
 **Rank loss.** SuperLU raised no error for a matrix singular to working precision (condition
-estimate 1e17), so its exception alone is not enough. The size of the pivots will serve as a
-cheap warning sign, confirmed by a condition estimate only when needed, because that estimate
-costs about as much as a factorization in 2D.
+estimate 1e17), so its exception alone is not enough. As in hompack, the system is solved once more, for a right-hand side
+without any structure: a very large solution reveals a matrix that is singular to working
+precision. This costs a few percent of a factorization, much less than a formal condition
+estimate, and does not depend on the scale of the equations or of the unknowns.
 
 ## 6. Code structure
 

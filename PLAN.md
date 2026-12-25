@@ -3,7 +3,7 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** M3 is in review.
+**Current state:** M4 is in review.
 
 ## How it works
 
@@ -18,8 +18,8 @@ This file is the single place where progress is tracked. The design is in
 | M0 Design and plan | | done |
 | M1 Project setup | M0 | done |
 | M2 Dense solver (`qf`) | M1 | done |
-| M3 Finite differences and curve tracking | M2 | in review |
-| M4 Sparse solver (`qs`) | M3 | not started |
+| M3 Finite differences and curve tracking | M2 | done |
+| M4 Sparse solver (`qs`) | M3 | in review |
 | M5 Automatic differentiation | M4 | not started |
 | M6 Performance, documentation, release 0.1 | M5 | not started |
 
@@ -64,12 +64,12 @@ types, and every dense status code is tested.
 
 ## M4 Sparse solver (`qs`)
 
-- [ ] Sparse backend: augmented matrix, cached ordering, factorization
-- [ ] Backward-error check, with full pivoting as the fallback
-- [ ] Detection of rank loss
-- [ ] Newton corrector
-- [ ] Column grouping for sparse finite differences
-- [ ] Sparse `jac` with and without `jac_sparsity`; changing patterns
+- [x] Sparse backend: augmented matrix, cached ordering, factorization
+- [x] Backward-error check, with full pivoting as the fallback
+- [x] Detection of rank loss
+- [x] Newton corrector
+- [x] Column grouping for sparse finite differences
+- [x] Sparse `jac` with and without `jac_sparsity`; changing patterns
 
 **Done when** steps and `njev` match hompack on the coupled, fold and Bratu problems, and a
 singular Jacobian is reported as rank loss.
@@ -118,3 +118,6 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | The derivative with respect to `lam` never uses points outside [0, 1], also for `'3-point'` | The map may not be defined there |
 | 2026-12-25 | `'cs'` raises an error if the function returns real numbers | The Jacobian would silently be zero |
 | 2026-12-25 | Parity of `watson_10` with finite differences is checked within 1% (steps) and 2% (`nfev`) | hompack itself takes 273 or 275 steps if `x0` changes by 1e-16 |
+| 2026-12-25 | `jac_sparsity` only affects approximated Jacobians; what a callable `jac` returns decides if the solver is sparse | As in `solve_ivp`; a sparse `jac` does not need the pattern twice |
+| 2026-12-25 | A callable `jac` is evaluated before `fun` at the starting point | It tells whether the Jacobian is sparse; the value is reused, so it costs nothing |
+| 2026-12-25 | Rank loss is detected with an additional solve, not from the pivots | It is what hompack does, and it is cheaper and more reliable |

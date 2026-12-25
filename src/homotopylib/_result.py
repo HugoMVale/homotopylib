@@ -13,6 +13,7 @@ class Status(enum.IntEnum):
     CORRECTOR_FAILED = -4
     NONFINITE = -5
     STOPPED = -6
+    LINEAR_FAILED = -7
 
 
 MESSAGES: dict[Status, str] = {
@@ -29,6 +30,10 @@ MESSAGES: dict[Status, str] = {
         "`fun` or `jac` returned NaN or Inf, which a smaller step could not avoid."
     ),
     Status.STOPPED: "The solve was stopped by `callback`.",
+    Status.LINEAR_FAILED: (
+        "A sparse linear system could not be solved accurately, which a smaller step "
+        "could not avoid."
+    ),
 }
 
 
@@ -39,8 +44,14 @@ class SolveFailure(Exception):
     ----------
     status : Status
         Kind of failure.
+    avoidable : bool, optional
+        Whether a smaller step along the curve may avoid the failure. By default, this
+        depends on `status`.
     """
 
-    def __init__(self, status: Status) -> None:
+    def __init__(self, status: Status, avoidable: bool | None = None) -> None:
         super().__init__(status)
         self.status = status
+        if avoidable is None:
+            avoidable = status in (Status.NONFINITE, Status.LINEAR_FAILED)
+        self.avoidable = avoidable
