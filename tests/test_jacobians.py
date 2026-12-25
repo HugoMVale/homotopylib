@@ -27,10 +27,10 @@ EVALUATIONS = {"2-point": 1, "3-point": 2, "cs": 1}
 def roundoff(problem) -> float:
     """Relative difference in the number of steps that roundoff can explain.
 
-    The curve of `watson_10` is long and winding. With finite differences, hompack itself
-    takes 273 or 275 steps if the starting point changes by 1e-16, and its arc length changes
-    by 1e-4. The numbers are exact for the other problems, and for all of them with the
-    analytical Jacobian.
+    The curve of `watson_10` is long and winding. With finite differences, hompack
+    itself takes 273 or 275 steps if the starting point changes by 1e-16, and its arc
+    length changes by 1e-4. The numbers are exact for the other problems, and for all of
+    them with the analytical Jacobian.
     """
     return 0.01 if problem.name == "watson_10" else 0.0
 
