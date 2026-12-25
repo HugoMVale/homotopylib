@@ -12,11 +12,12 @@ from scipy.optimize import OptimizeResult, OptimizeWarning
 
 from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind
-from homotopylib._numdiff import METHODS
+from homotopylib._numdiff import METHODS, Sparsity
 from homotopylib._numerics import EPS
 from homotopylib._result import MESSAGES, Status
+from homotopylib._sparse import SparseCorrector
 from homotopylib._tracker import Settings, Tracker
-from homotopylib._typing import DifferenceMethod, F64Array
+from homotopylib._typing import DifferenceMethod, F64Array, SparseLike
 
 
 def _validate_x0(x0: ArrayLike) -> F64Array:
@@ -98,6 +99,7 @@ def _solve(
     x0: ArrayLike,
     args: Any,
     jac: Callable[..., Any] | DifferenceMethod | None,
+    jac_sparsity: SparseLike | None,
     callback: Callable[[OptimizeResult], object] | None,
     **options: Any,
 ) -> OptimizeResult:
@@ -117,7 +119,12 @@ def _solve(
     x = _validate_x0(x0)
     settings = _validate_settings(x.size, **options)
 
-    homotopy = Homotopy(kind, fun, jac, x, args)
+    sparsity = None
+    if jac_sparsity is not None and not callable(jac):
+        sparsity = Sparsity(jac_sparsity, x.size)
+
+    homotopy = Homotopy(kind, fun, jac, x, args, sparsity)
+    corrector = SparseCorrector(homotopy) if homotopy.sparse else DenseCorrector(homotopy)
 
     def progress(tracker: Tracker) -> dict[str, Any]:
         return {
@@ -137,9 +144,7 @@ def _solve(
             return True
         return False
 
-    tracker = Tracker(
-        DenseCorrector(homotopy), x, settings, None if callback is None else report
-    )
+    tracker = Tracker(corrector, x, settings, None if callback is None else report)
     status = tracker.run()
 
     if tracker.rtol > settings.rtol or tracker.atol > settings.atol:
@@ -164,7 +169,8 @@ def root(
     x0: ArrayLike,
     args: Any = (),
     *,
-    jac: Callable[..., ArrayLike] | DifferenceMethod | None = None,
+    jac: Callable[..., SparseLike] | DifferenceMethod | None = None,
+    jac_sparsity: SparseLike | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -198,14 +204,21 @@ def root(
         Jacobian of `fun`, or the way to approximate it:
 
         * callable : function ``jac(x, *args)`` that returns an array of shape (n, n). Its
-          element (i, j) is the derivative of ``fun(x)[i]`` with respect to ``x[j]``. The
-          function can come from an automatic differentiation library.
+          element (i, j) is the derivative of ``fun(x)[i]`` with respect to ``x[j]``. If
+          it returns a sparse array, sparse linear algebra is used. The function can come
+          from an automatic differentiation library.
         * '2-point' (default) : forward differences, with ``n`` evaluations of `fun` per
           Jacobian.
         * '3-point' : central differences, more accurate, with ``2*n`` evaluations.
         * 'cs' : complex step, as accurate as an analytical Jacobian, with ``n``
           evaluations. `fun` must be analytic, and also work for complex ``x``; for
           example, it must not use ``abs`` or the real part of a number.
+    jac_sparsity : {array_like, sparse array}, optional
+        Sparsity pattern of the Jacobian, of shape (n, n), used to approximate it with few
+        evaluations of `fun`. An element of the Jacobian can be different from zero where
+        this matrix has a nonzero or, if it is sparse, a stored element. The solver then
+        uses sparse linear algebra. It has no effect if `jac` is callable: what `jac`
+        returns determines whether the Jacobian is sparse.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -255,6 +268,7 @@ def root(
             * -4 : the corrector iteration did not converge.
             * -5 : `fun` or `jac` returned NaN or Inf.
             * -6 : `callback` raised ``StopIteration``.
+            * -7 : a sparse linear system could not be solved accurately.
         message : str
             Description of `status`.
         lam : float
@@ -293,9 +307,15 @@ def root(
     With finite differences, a Jacobian that loses rank may not be detected, and the solve
     may instead end with another status.
 
-    The curve is followed with a predictor-corrector algorithm. The corrector is a
-    quasi-Newton iteration that usually evaluates the Jacobian only once per step. This is
-    the ``qf`` solver of HOMPACK [1]_ [2]_, as modernized in the library hompack [3]_.
+    The curve is followed with a predictor-corrector algorithm. If the Jacobian is
+    dense, the corrector is a quasi-Newton iteration that usually evaluates the Jacobian
+    only once per step. If it is sparse, the corrector is a Newton iteration, which
+    evaluates it several times per step. These are the ``qf`` and ``qs`` solvers of
+    HOMPACK [1]_ [2]_, as modernized in the library hompack [3]_.
+
+    For large problems, a sparse Jacobian saves much time and memory. The linear systems
+    are solved with a sparse LU factorization, whose cost depends on the structure of the
+    Jacobian: it is low for problems in one or two dimensions, and high in three.
 
     Convergence is judged by the length of the last correction, not by the value of `fun`.
     If `fun` is noisy, the solution cannot be more accurate than the noise allows, even if
@@ -333,6 +353,16 @@ def root(
 
     >>> np.round(root(fun, [0, 0]).x, 7)
     array([0.8411639, 0.1588361])
+
+    A large problem with a tridiagonal Jacobian, which is approximated with only 3
+    evaluations of the function:
+
+    >>> from scipy import sparse
+    >>> n = 1000
+    >>> A = sparse.diags_array([-1.0, 2.0, -1.0], offsets=[-1, 0, 1], shape=(n, n))
+    >>> sol = root(lambda x: x**3 + A @ x - 1.0, np.zeros(n), jac_sparsity=A)
+    >>> np.round(sol.x[[0, n // 2]], 6)
+    array([0.756937, 1.      ])
     """
     return _solve(
         Kind.ROOT,
@@ -340,6 +370,7 @@ def root(
         x0,
         args,
         jac,
+        jac_sparsity,
         callback,
         rtol=rtol,
         atol=atol,
@@ -358,7 +389,8 @@ def fixed_point(
     x0: ArrayLike,
     args: Any = (),
     *,
-    jac: Callable[..., ArrayLike] | DifferenceMethod | None = None,
+    jac: Callable[..., SparseLike] | DifferenceMethod | None = None,
+    jac_sparsity: SparseLike | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -390,6 +422,9 @@ def fixed_point(
     jac : callable or {'2-point', '3-point', 'cs'}, optional
         Jacobian ``jac(x, *args)`` of `fun`, of shape (n, n), or the way to approximate
         it; see `root`. The default is '2-point'.
+    jac_sparsity : {array_like, sparse array}, optional
+        Sparsity pattern of the Jacobian, to approximate it with few evaluations; see
+        `root`.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -440,6 +475,7 @@ def fixed_point(
         x0,
         args,
         jac,
+        jac_sparsity,
         callback,
         rtol=rtol,
         atol=atol,
@@ -458,7 +494,8 @@ def track_curve(
     x0: ArrayLike,
     args: Any = (),
     *,
-    jac: Callable[..., tuple[ArrayLike, ArrayLike]] | DifferenceMethod | None = None,
+    jac: Callable[..., tuple[ArrayLike, SparseLike]] | DifferenceMethod | None = None,
+    jac_sparsity: SparseLike | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -488,9 +525,13 @@ def track_curve(
     jac : callable or {'2-point', '3-point', 'cs'}, optional
         Jacobian of `rho`, or the way to approximate it; see `root`. The function
         ``jac(lam, x, *args)`` must return a tuple ``(drho_dlam, drho_dx)`` with the
-        derivatives with respect to ``lam``, of shape (n,), and to ``x``, of shape (n, n).
+        derivatives with respect to ``lam``, of shape (n,), and to ``x``, of shape (n, n),
+        which can be sparse.
         The approximations need the evaluations of one more variable, ``lam``. The default
         is '2-point'.
+    jac_sparsity : {array_like, sparse array}, optional
+        Sparsity pattern of the Jacobian with respect to ``x``, to approximate it with few
+        evaluations; see `root`.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -555,6 +596,7 @@ def track_curve(
         x0,
         args,
         jac,
+        jac_sparsity,
         callback,
         rtol=rtol,
         atol=atol,

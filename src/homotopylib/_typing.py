@@ -3,10 +3,17 @@
 from typing import Literal
 
 import numpy as np
-from numpy.typing import NDArray
+import scipy.sparse as sp
+from numpy.typing import ArrayLike, NDArray
 
 type F64Array = NDArray[np.float64]
 """Array of double-precision numbers."""
 
 type DifferenceMethod = Literal["2-point", "3-point", "cs"]
 """Way of approximating a Jacobian from the values of a function."""
+
+type SparseMatrix = sp.sparray | sp.spmatrix
+"""Any sparse array or matrix of SciPy."""
+
+type SparseLike = ArrayLike | SparseMatrix
+"""Dense or sparse matrix."""

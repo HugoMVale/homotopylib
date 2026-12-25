@@ -219,7 +219,7 @@ class Tracker:
                 if cos_turn >= _MIN_COS_TURN:
                     return corrected, yp, cos_turn
         except SolveFailure as failure:
-            if failure.status is not Status.NONFINITE:
+            if not failure.avoidable:
                 raise
             status = failure.status
         if self._h <= self._min_h:

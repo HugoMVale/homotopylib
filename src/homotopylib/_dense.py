@@ -119,7 +119,7 @@ class DenseCorrector:
     def _factorize(self, z: F64Array, last_row: F64Array) -> None:
         """Evaluate and factorize the augmented Jacobian at `z`."""
         n = self._n
-        rho, drho_dlam, jac, scale, shift = self._homotopy.linearize(z)
+        rho, (drho_dlam, jac, scale, shift) = self._homotopy.linearize(z)
         matrix = np.empty((n + 1, n + 1), order="F")
         matrix[:n, 0] = drho_dlam
         np.multiply(jac, scale, out=matrix[:n, 1:])

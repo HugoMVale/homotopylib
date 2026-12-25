@@ -5,9 +5,14 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import numpy as np
+import scipy.sparse as sp
 from numpy.typing import ArrayLike, NDArray
 
-from homotopylib._numdiff import approximate_jacobian
+from homotopylib._numdiff import (
+    Sparsity,
+    approximate_jacobian,
+    approximate_sparse_jacobian,
+)
 from homotopylib._result import SolveFailure, Status
 from homotopylib._typing import DifferenceMethod, F64Array
 
@@ -21,15 +26,15 @@ class Kind(enum.Enum):
 
 
 class Linearization(NamedTuple):
-    """Value and derivatives of the homotopy map at a point.
+    """Derivatives of the homotopy map at a point.
 
     The derivative with respect to `x` is `scale*jac + shift*I`. It is not formed here,
     because the best way to do so depends on how the matrix is stored.
     """
 
-    rho: F64Array
     drho_dlam: F64Array
-    jac: F64Array
+    jac: Any
+    """Dense array or `csc_array`."""
     scale: float
     shift: float
 
@@ -56,9 +61,25 @@ def as_float_array(value: ArrayLike, name: str, shape: tuple[int, ...]) -> F64Ar
     return _reshape(array, name, shape).astype(np.float64, copy=False)
 
 
-def _finite(array: F64Array) -> F64Array:
-    """Return the array, if it is finite."""
-    if not np.isfinite(array).all():
+def _as_csc(matrix: Any, shape: tuple[int, int]) -> sp.csc_array:
+    """Convert a sparse Jacobian returned by the user to canonical format."""
+    if not np.can_cast(matrix.dtype, np.float64, casting="same_kind"):
+        raise TypeError(f"`jac` must return real numbers, but got {matrix.dtype}.")
+    if matrix.shape != shape:
+        raise ValueError(
+            f"`jac` must return an array of shape {shape}, but got {matrix.shape}."
+        )
+    jac = sp.csc_array(matrix, dtype=np.float64)
+    if not jac.has_canonical_format:
+        jac = jac.copy()
+        jac.sum_duplicates()
+    return jac
+
+
+def _finite[T](array: T) -> T:
+    """Return a dense array, or a `csc_array`, if it is finite."""
+    values: Any = array.data if isinstance(array, sp.csc_array) else array
+    if not np.isfinite(values).all():
         raise SolveFailure(Status.NONFINITE)
     return array
 
@@ -83,9 +104,14 @@ class Homotopy:
         Solution at `lam = 0`.
     args : tuple
         Extra arguments of `fun` and `jac`.
+    sparsity : Sparsity or None
+        Sparsity pattern of the derivatives with respect to `x`, if they are approximated
+        and sparse.
 
     Attributes
     ----------
+    sparse : bool
+        Whether the Jacobian is sparse.
     nfev : int
         Number of calls of `fun`, also if they fail, and including those that approximate
         the Jacobian.
@@ -100,6 +126,7 @@ class Homotopy:
         jac: Callable[..., Any] | DifferenceMethod,
         x0: F64Array,
         args: tuple[Any, ...] = (),
+        sparsity: Sparsity | None = None,
     ) -> None:
         self.kind = kind
         self.x0 = x0
@@ -109,6 +136,16 @@ class Homotopy:
         self._fun = fun
         self._jac = jac
         self._args = args
+        self._sparsity = sparsity
+        self._first_jacobian: Any = None
+        if callable(jac):
+            # What the user returns tells whether it is sparse. It is kept, because the
+            # solve starts at this point
+            y0 = np.concatenate(([0.0], x0))
+            self._first_jacobian = self._call_jacobian(y0)
+            self.sparse = sp.issparse(self._derivatives_of(self._first_jacobian))
+        else:
+            self.sparse = sparsity is not None
 
     def value(self, y: F64Array) -> F64Array:
         """Evaluate the map.
@@ -122,7 +159,7 @@ class Homotopy:
             return _finite(self._call(y))
         return self._combine(y, self._call(y[1:]))[0]
 
-    def linearize(self, y: F64Array) -> Linearization:
+    def linearize(self, y: F64Array) -> tuple[F64Array, Linearization]:
         """Evaluate the map and its derivatives.
 
         Raises
@@ -130,21 +167,29 @@ class Homotopy:
         SolveFailure
             If a value is not finite.
         """
-        lam = float(y[0])
         if self.kind is Kind.CURVE:
-            rho = _finite(self._call(y))
-            drho_dlam, jac = self._curve_jacobian(y, rho)
-            scale, shift = 1.0, 0.0
-        else:
-            x = y[1:]
-            value = self._call(x)
-            rho, drho_dlam = self._combine(y, value)
-            jac = self._jacobian(x, value)
-            if self.kind is Kind.FIXED_POINT:
-                scale, shift = -lam, 1.0
-            else:
-                scale, shift = lam, 1.0 - lam
-        return Linearization(rho, _finite(drho_dlam), _finite(jac), scale, shift)
+            rho = self.value(y)
+            return rho, self._linearize_curve(y, rho)
+        x = y[1:]
+        value = self._call(x)
+        rho, drho_dlam = self._combine(y, value)
+        jac = _finite(self._jacobian(y, value))
+        lam = float(y[0])
+        if self.kind is Kind.FIXED_POINT:
+            return rho, Linearization(_finite(drho_dlam), jac, -lam, 1.0)
+        return rho, Linearization(_finite(drho_dlam), jac, lam, 1.0 - lam)
+
+    def derivatives(self, y: F64Array) -> Linearization:
+        """Evaluate the derivatives of the map, and the map itself only if necessary.
+
+        Raises
+        ------
+        SolveFailure
+            If a value is not finite.
+        """
+        if self.kind is Kind.CURVE and callable(self._jac):
+            return self._linearize_curve(y, None)
+        return self.linearize(y)[1]
 
     def _call(self, point: NDArray[Any]) -> NDArray[Any]:
         """Evaluate the function of the user at `x`, or at `(lam, x)` for curves.
@@ -181,24 +226,67 @@ class Homotopy:
             rho = x - self.x0 + y[0] * drho_dlam
         return _finite(rho), drho_dlam
 
-    def _jacobian(self, x: F64Array, value: F64Array) -> F64Array:
-        """Return the Jacobian of `fun` at `x`, where its value is `value`."""
-        if not callable(self._jac):
-            return approximate_jacobian(self._call, x, value, self._jac)
+    def _call_jacobian(self, y: F64Array) -> Any:
+        """Evaluate the Jacobian function of the user."""
+        assert callable(self._jac)
+        if self._first_jacobian is not None:
+            # Evaluated in advance at the starting point, where this is called first
+            value, self._first_jacobian = self._first_jacobian, None
+            return value
         self.njev += 1
-        jac = self._jac(x.copy(), *self._args)
-        return as_float_array(jac, "jac", (self.n, self.n))
-
-    def _curve_jacobian(self, y: F64Array, rho: F64Array) -> tuple[F64Array, F64Array]:
-        """Return the derivatives of the map of the user with respect to `lam` and `x`."""
-        if not callable(self._jac):
-            jac = approximate_jacobian(self._call, y, rho, self._jac, unit_interval=True)
-            return jac[:, 0], jac[:, 1:]
-        self.njev += 1
-        pair = self._jac(float(y[0]), y[1:].copy(), *self._args)
+        x = y[1:].copy()
+        if self.kind is not Kind.CURVE:
+            return self._jac(x, *self._args)
+        pair = self._jac(float(y[0]), x, *self._args)
         if not isinstance(pair, tuple) or len(pair) != 2:
             raise TypeError("`jac` must return a tuple `(drho_dlam, drho_dx)`.")
-        return (
-            as_float_array(pair[0], "jac", (self.n,)),
-            as_float_array(pair[1], "jac", (self.n, self.n)),
-        )
+        return pair
+
+    def _derivatives_of(self, value: Any) -> Any:
+        """Return the part with the derivatives with respect to `x`."""
+        return value[1] if self.kind is Kind.CURVE else value
+
+    def _convert(self, jac: Any) -> Any:
+        """Check a Jacobian returned by the user, and store it as the solver expects."""
+        shape = (self.n, self.n)
+        if self.sparse:
+            if not sp.issparse(jac):
+                jac = sp.csc_array(as_float_array(jac, "jac", shape))
+            return _as_csc(jac, shape)
+        if sp.issparse(jac):
+            jac = jac.toarray()
+        return as_float_array(jac, "jac", shape)
+
+    def _jacobian(self, y: F64Array, value: F64Array) -> Any:
+        """Return the Jacobian of `fun` at `x`, where its value is `value`."""
+        if callable(self._jac):
+            return self._convert(self._call_jacobian(y))
+        x = y[1:]
+        if self._sparsity is None:
+            return approximate_jacobian(self._call, x, value, self._jac)
+        return approximate_sparse_jacobian(
+            self._call, x, value, self._jac, self._sparsity
+        )[1]
+
+    def _linearize_curve(self, y: F64Array, rho: F64Array | None) -> Linearization:
+        """Return the derivatives of the map of the user, whose value is `rho`.
+
+        The value is only necessary to approximate the derivatives.
+        """
+        if callable(self._jac):
+            pair = self._call_jacobian(y)
+            drho_dlam = as_float_array(pair[0], "jac", (self.n,))
+            jac = self._convert(pair[1])
+        else:
+            assert rho is not None
+            if self._sparsity is None:
+                both = approximate_jacobian(
+                    self._call, y, rho, self._jac, unit_interval=True
+                )
+                drho_dlam, jac = both[:, 0], both[:, 1:]
+            else:
+                drho_dlam, jac = approximate_sparse_jacobian(
+                    self._call, y, rho, self._jac, self._sparsity, unit_interval=True
+                )
+                assert drho_dlam is not None
+        return Linearization(_finite(drho_dlam), _finite(jac), 1.0, 0.0)
