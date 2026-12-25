@@ -3,7 +3,7 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** M5 is done. The plan of M6 is in review.
+**Current state:** M6 is in review.
 
 ## How it works
 
@@ -21,7 +21,7 @@ This file is the single place where progress is tracked. The design is in
 | M3 Finite differences and curve tracking | M2 | done |
 | M4 Sparse solver (`qs`) | M3 | done |
 | M5 Automatic differentiation | M4 | done |
-| M6 Iterative linear solver | M5 | not started |
+| M6 Iterative linear solver | M5 | in review |
 | M7 Performance, documentation, release 0.1 | M6 | not started |
 
 ## M0 Design and plan
@@ -88,16 +88,16 @@ be written for the library.
 
 ## M6 Iterative linear solver
 
-- [ ] `linear_solver='direct'` (default) or `'iterative'`, in the three public functions; an error
+- [x] `linear_solver='direct'` (default) or `'iterative'`, in the three public functions; an error
   if the Jacobian is dense
-- [ ] GMRES, with an incomplete LU factorization as the preconditioner, on the ordered and scaled
+- [x] GMRES, with an incomplete LU factorization as the preconditioner, on the ordered and scaled
   augmented matrix
-- [ ] Choose the parameters of the preconditioner for problems in three dimensions, and try to reuse
+- [x] Choose the parameters of the preconditioner for problems in three dimensions, and try to reuse
   it for several systems
-- [ ] Limit of iterations that depends on what the last point of the curve needed, as in hompack
-- [ ] Failures: a smaller step first, and then status -7, with a message that suggests `'direct'`
-- [ ] Reference data of hompack with its iterative solver
-- [ ] Guidance in the docstrings on when to use it
+- [x] Limit of iterations that depends on what the last point of the curve needed, as in hompack
+- [x] Failures: a smaller step first, and then status -7, with a message that suggests `'direct'`
+- [x] Reference data of hompack with its iterative solver
+- [x] Guidance in the docstrings on when to use it
 
 **Done when** the solutions are those of the direct solver on every sparse problem, steps and `njev`
 are equal or close to those of hompack with its iterative solver, and Bratu 3D with 8,000 unknowns
@@ -137,3 +137,6 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | With `jac='autograd'`, a function that returns an array of Python objects is an error | autograd would silently return a Jacobian of zeros |
 | 2026-12-25 | The normal-flow and ODE methods, and `restart`, will not be implemented | Hugo: no need for them |
 | 2026-12-25 | GMRES is included before 0.1 (changes Q4) | Hugo; a prototype solved Bratu 3D 15 times faster than the direct solver |
+| 2026-12-25 | The iterative solver uses the reverse Cuthill-McKee order, and reuses the preconditioner | About 3 times faster than the first prototype in three dimensions |
+| 2026-12-25 | The order for the direct solver is found with an incomplete factorization | The order is the same, and 4 s are saved for a 3D problem with 27,000 unknowns |
+| 2026-12-25 | The iterative solver scales the unknowns too | Otherwise `spilu` drops elements that matter if the unknowns have different units |

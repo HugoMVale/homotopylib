@@ -18,6 +18,9 @@ type AutodiffLibrary = Literal["jax", "autograd"]
 type JacobianMethod = DifferenceMethod | AutodiffLibrary
 """Way of obtaining a Jacobian without a function of the user."""
 
+type LinearSolverName = Literal["direct", "iterative"]
+"""Method that solves sparse linear systems."""
+
 type SparseMatrix = sp.sparray | sp.spmatrix
 """Any sparse array or matrix of SciPy."""
 

@@ -16,9 +16,9 @@ from homotopylib._homotopy import Homotopy, Kind
 from homotopylib._numdiff import METHODS, Sparsity
 from homotopylib._numerics import EPS
 from homotopylib._result import MESSAGES, Status
-from homotopylib._sparse import SparseCorrector
+from homotopylib._sparse import SOLVERS, SparseCorrector
 from homotopylib._tracker import Settings, Tracker
-from homotopylib._typing import F64Array, JacobianMethod, SparseLike
+from homotopylib._typing import F64Array, JacobianMethod, LinearSolverName, SparseLike
 
 
 def _validate_x0(x0: ArrayLike) -> F64Array:
@@ -101,6 +101,7 @@ def _solve(
     args: Any,
     jac: Callable[..., Any] | JacobianMethod | None,
     jac_sparsity: SparseLike | None,
+    linear_solver: LinearSolverName,
     callback: Callable[[OptimizeResult], object] | None,
     **options: Any,
 ) -> OptimizeResult:
@@ -113,6 +114,9 @@ def _solve(
     if not callable(jac) and not (isinstance(jac, str) and jac in METHODS + LIBRARIES):
         names = ", ".join(map(repr, METHODS + LIBRARIES))
         raise ValueError(f"`jac` must be callable, None, or one of: {names}.")
+    if linear_solver not in SOLVERS:
+        names = ", ".join(map(repr, SOLVERS))
+        raise ValueError(f"`linear_solver` must be one of: {names}.")
     if callback is not None and not callable(callback):
         raise TypeError("`callback` must be callable or None.")
     if not isinstance(args, tuple):
@@ -128,7 +132,12 @@ def _solve(
         args = ()
 
     homotopy = Homotopy(kind, fun, jac, x, args, sparsity)
-    corrector = SparseCorrector(homotopy) if homotopy.sparse else DenseCorrector(homotopy)
+    if homotopy.sparse:
+        corrector = SparseCorrector(homotopy, SOLVERS[linear_solver]())
+    elif linear_solver == "direct":
+        corrector = DenseCorrector(homotopy)
+    else:
+        raise ValueError(f"`linear_solver={linear_solver!r}` requires a sparse Jacobian.")
 
     def progress(tracker: Tracker) -> dict[str, Any]:
         return {
@@ -184,6 +193,7 @@ def root(
     *,
     jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    linear_solver: LinearSolverName = "direct",
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -238,6 +248,14 @@ def root(
         uses sparse linear algebra. Automatic differentiation uses the pattern too.
         It has no effect if `jac` is callable: what `jac` returns determines whether the
         Jacobian is sparse.
+    linear_solver : {'direct', 'iterative'}, optional
+        Method that solves the linear systems if the Jacobian is sparse:
+
+        * 'direct' (default) : LU factorization. It is robust, and detects if the Jacobian
+          loses rank.
+        * 'iterative' : GMRES, with an incomplete factorization as the preconditioner. It
+          is for large problems whose factorization takes too much time or memory, such as
+          those in three dimensions. It can fail, and may not detect a loss of rank.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -334,9 +352,10 @@ def root(
     evaluates it several times per step. These are the ``qf`` and ``qs`` solvers of
     HOMPACK [1]_ [2]_, as modernized in the library hompack [3]_.
 
-    For large problems, a sparse Jacobian saves much time and memory. The linear systems
-    are solved with a sparse LU factorization, whose cost depends on the structure of the
-    Jacobian: it is low for problems in one or two dimensions, and high in three.
+    For large problems, a sparse Jacobian saves much time and memory. By default, the
+    linear systems are solved with a sparse LU factorization, whose cost depends on the
+    structure of the Jacobian: it is low for problems in one or two dimensions, and high
+    in three, where ``linear_solver='iterative'`` can be much faster.
 
     With ``jac='jax'``, compiling `fun` and its Jacobian takes a fraction of a second at
     every solve. To solve many problems, compile them once and pass the results:
@@ -396,6 +415,7 @@ def root(
         args,
         jac,
         jac_sparsity,
+        linear_solver,
         callback,
         rtol=rtol,
         atol=atol,
@@ -416,6 +436,7 @@ def fixed_point(
     *,
     jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    linear_solver: LinearSolverName = "direct",
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -450,6 +471,8 @@ def fixed_point(
     jac_sparsity : {array_like, sparse array}, optional
         Sparsity pattern of the Jacobian, to approximate it with few evaluations; see
         `root`.
+    linear_solver : {'direct', 'iterative'}, optional
+        Method that solves the linear systems if the Jacobian is sparse; see `root`.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -501,6 +524,7 @@ def fixed_point(
         args,
         jac,
         jac_sparsity,
+        linear_solver,
         callback,
         rtol=rtol,
         atol=atol,
@@ -521,6 +545,7 @@ def track_curve(
     *,
     jac: Callable[..., tuple[ArrayLike, SparseLike]] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    linear_solver: LinearSolverName = "direct",
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -557,6 +582,8 @@ def track_curve(
     jac_sparsity : {array_like, sparse array}, optional
         Sparsity pattern of the Jacobian with respect to ``x``, to approximate it with few
         evaluations; see `root`.
+    linear_solver : {'direct', 'iterative'}, optional
+        Method that solves the linear systems if the Jacobian is sparse; see `root`.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -622,6 +649,7 @@ def track_curve(
         args,
         jac,
         jac_sparsity,
+        linear_solver,
         callback,
         rtol=rtol,
         atol=atol,

@@ -1,16 +1,19 @@
 """Sparse linear algebra and Newton corrector (the `qs` solver of hompack)."""
 
-from typing import Any
+import math
+from collections.abc import Callable
+from typing import Any, Protocol
 
 import numpy as np
 import scipy.sparse as sp
 from numpy.typing import NDArray
-from scipy.sparse.linalg import splu
+from scipy.sparse.csgraph import reverse_cuthill_mckee
+from scipy.sparse.linalg import LinearOperator, gmres, spilu, splu
 
 from homotopylib._homotopy import Homotopy, Linearization
 from homotopylib._numerics import EPS, norm
 from homotopylib._result import SolveFailure, Status
-from homotopylib._typing import F64Array
+from homotopylib._typing import F64Array, LinearSolverName
 
 _MAX_NEWTON = 4
 """Newton iterations allowed in a step before the step size is reduced."""
@@ -29,6 +32,9 @@ _MAX_ERROR = 1e-8
 
 _MAX_REFINEMENTS = 5
 
+type _Order = Callable[[int, NDArray[Any], NDArray[Any]], NDArray[Any]]
+"""Function that finds an order for the elements `(rows, columns)` of a matrix."""
+
 
 class AugmentedPattern:
     r"""Structure of the Jacobian with an additional dense column and a dense row.
@@ -38,15 +44,17 @@ class AugmentedPattern:
     \[ M = \begin{bmatrix} \partial\rho/\partial x & \partial\rho/\partial\lambda \\
     c_x^T & c_\lambda \end{bmatrix} \]
 
-    Its rows and columns are permuted to reduce the fill-in of the LU factorization. The
-    order is found for \(\partial\rho/\partial x\) alone; the dense row and column stay at
-    the end, where they cause little fill-in. This is much faster than letting SuperLU
-    order the complete matrix at every factorization.
+    Its rows and columns are permuted to suit the factorization. The order is found for
+    \(\partial\rho/\partial x\) alone; the dense row and column stay at the end, where
+    they cause little fill-in. This is much faster than letting SuperLU order the complete
+    matrix at every factorization.
 
     Parameters
     ----------
     jac : csc_array
         Matrix with the pattern of the Jacobian, in canonical format.
+    find_order : Callable
+        Function that finds the order.
 
     Attributes
     ----------
@@ -54,14 +62,14 @@ class AugmentedPattern:
         Row and column of the Jacobian at each position of the permuted matrix.
     """
 
-    def __init__(self, jac: sp.csc_array) -> None:
+    def __init__(self, jac: sp.csc_array, find_order: _Order) -> None:
         n = jac.shape[0]
         # Copies, because the user may change the matrix
         self._jac_indptr = jac.indptr.copy()
         self._jac_indices = jac.indices.copy()
         rows = jac.indices.astype(np.int64)
         columns = np.repeat(np.arange(n), np.diff(jac.indptr))
-        self.order = _fill_reducing_order(n, rows, columns)
+        self.order = find_order(n, rows, columns)
 
         # Position of each element, after sorting them by columns and merging the diagonal
         position = np.empty(n + 1, dtype=np.int64)
@@ -121,25 +129,52 @@ class AugmentedPattern:
         return sp.csc_array((data, self._indices, self._indptr), shape=shape), size
 
 
-def _fill_reducing_order(
-    n: int, rows: NDArray[Any], columns: NDArray[Any]
-) -> NDArray[Any]:
-    """Find an order of the rows and columns of a matrix that reduces its fill-in.
-
-    SuperLU only gives its order together with a factorization. The one of a matrix with a
-    dominant diagonal cannot fail, and follows that order.
-    """
+def _dominant_matrix(n: int, rows: NDArray[Any], columns: NDArray[Any]) -> sp.csc_array:
+    """Create a matrix with the given elements and a dominant diagonal."""
     diagonal = np.arange(n)
     values = np.concatenate((np.ones(rows.size), np.full(n, n + 1.0)))
     index = (np.concatenate((rows, diagonal)), np.concatenate((columns, diagonal)))
-    matrix = sp.csc_array((values, index), shape=(n, n))
-    lu = splu(
-        matrix,
+    return sp.csc_array((values, index), shape=(n, n))
+
+
+def minimum_degree_order(
+    n: int, rows: NDArray[Any], columns: NDArray[Any]
+) -> NDArray[Any]:
+    """Find an order that reduces the fill-in of a complete factorization.
+
+    SuperLU only gives its order together with a factorization. An incomplete one, without
+    any fill-in, uses the same order and is much cheaper. It cannot fail, because the
+    diagonal is dominant.
+    """
+    ilu = spilu(
+        _dominant_matrix(n, rows, columns),
+        drop_tol=1.0,
+        fill_factor=1.0,
         permc_spec="MMD_AT_PLUS_A",
         diag_pivot_thresh=0.0,
         options={"SymmetricMode": True},
     )
-    return np.argsort(lu.perm_c)
+    return np.argsort(ilu.perm_c)
+
+
+def bandwidth_order(n: int, rows: NDArray[Any], columns: NDArray[Any]) -> NDArray[Any]:
+    """Find an order that reduces the bandwidth, which suits incomplete factorizations."""
+    matrix = sp.csr_array(_dominant_matrix(n, rows, columns))
+    return reverse_cuthill_mckee(matrix, symmetric_mode=False).astype(np.int64)
+
+
+def _scale_rows(matrix: sp.csc_array) -> tuple[sp.csc_array, F64Array]:
+    """Bring the largest element of each row to one, and return the previous ones.
+
+    The pivots and the condition then do not depend on the scale of the equations.
+    """
+    size = np.zeros(matrix.shape[0])
+    np.maximum.at(size, matrix.indices, np.abs(matrix.data))
+    if size.min() <= 0:
+        raise SolveFailure(Status.RANK_LOSS)
+    data = matrix.data / size[matrix.indices]
+    scaled = sp.csc_array((data, matrix.indices, matrix.indptr), shape=matrix.shape)
+    return scaled, size
 
 
 class LinearSystem:
@@ -161,16 +196,8 @@ class LinearSystem:
     """
 
     def __init__(self, matrix: sp.csc_array) -> None:
-        # The largest element of each row is brought to one, so that the pivots and the
-        # condition do not depend on the scale of the equations
-        self._row_size = np.zeros(matrix.shape[0])
-        np.maximum.at(self._row_size, matrix.indices, np.abs(matrix.data))
-        if self._row_size.min() <= 0:
-            raise SolveFailure(Status.RANK_LOSS)
-        data = matrix.data / self._row_size[matrix.indices]
-        structure = (matrix.indices, matrix.indptr)
-        self._matrix = sp.csc_array((data, *structure), shape=matrix.shape)
-        self._absolute = sp.csc_array((np.abs(data), *structure), shape=matrix.shape)
+        self._matrix, self._row_size = _scale_rows(matrix)
+        self._absolute = abs(self._matrix)
         self._row_norm = self._absolute @ np.ones(matrix.shape[0])
         self._full_pivoting = False
         self._lu: Any = None
@@ -251,17 +278,212 @@ class LinearSystem:
         return residual, float((np.abs(residual) / terms).max())
 
 
+class LinearSolver(Protocol):
+    """Method that solves the linear systems of the corrector."""
+
+    @property
+    def find_order(self) -> _Order:
+        """Function that finds the best order of the rows and columns."""
+        ...
+
+    def solve(
+        self, matrix: sp.csc_array, b: F64Array, guess: F64Array | None = None
+    ) -> F64Array:
+        """Solve a system.
+
+        `guess` is an approximate solution. It is only given for the systems that define
+        the tangent, which must be solved more accurately than those of the corrector.
+        Failures are raised as `SolveFailure`.
+        """
+        ...
+
+    def begin_final_search(self) -> None:
+        """Prepare for systems whose failure cannot be avoided with a smaller step."""
+        ...
+
+    def forget(self) -> None:
+        """Discard what was kept, because the pattern of the matrix has changed."""
+        ...
+
+
+class DirectSolver:
+    """Complete factorization of every matrix."""
+
+    find_order = staticmethod(minimum_degree_order)
+
+    def solve(
+        self, matrix: sp.csc_array, b: F64Array, guess: F64Array | None = None
+    ) -> F64Array:
+        """Solve a system."""
+        return LinearSystem(matrix).solve(b)
+
+    def begin_final_search(self) -> None:
+        """Do nothing."""
+
+    def forget(self) -> None:
+        """Do nothing."""
+
+
+class IterativeSolver:
+    """GMRES method, preconditioned with an incomplete LU factorization.
+
+    It needs little memory, but it can fail, and does not notice if the matrix is nearly
+    singular. The factorization is reused for the next matrices, while they are similar
+    enough for the method to converge fast.
+
+    If the predictor goes too far, the matrix there can be strongly indefinite. The method
+    would then need thousands of iterations, while a shorter step needs about as many as
+    the last point of the curve. Therefore, the systems of the corrector are only allowed
+    a few times this number, and the step size is reduced if they need more. The limit
+    increases after each failure, so that it adapts to problems that always need many
+    iterations.
+    """
+
+    find_order = staticmethod(bandwidth_order)
+
+    # Enough fill-in for problems in three dimensions, where more would take too much time
+    DROP_TOL = 3e-2
+    FILL_FACTOR = 2.0
+
+    TANGENT_TOL = 1e-8
+    # Since the corrector iterates, more accurate steps would not change its result
+    STEP_TOL = 1e-6
+
+    RESTART = 50
+    MIN_LIMIT = 100
+    MAX_LIMIT = 5000
+
+    def __init__(self) -> None:
+        self._ilu: Any = None
+        # Iterations of the first corrector step with the present factorization
+        self._reference: int | None = None
+        self._last_step = 0
+        self._limit = self.MIN_LIMIT
+        self._limited = True
+
+    def forget(self) -> None:
+        """Discard the factorization."""
+        self._ilu = None
+
+    def begin_final_search(self) -> None:
+        """Do not limit the iterations, because a failure would end the solve."""
+        self._limited = False
+
+    def solve(
+        self, matrix: sp.csc_array, b: F64Array, guess: F64Array | None = None
+    ) -> F64Array:
+        """Solve a system."""
+        # `spilu` drops elements that are small, which must not depend on the units of the
+        # unknowns
+        size = np.maximum.reduceat(np.abs(matrix.data), matrix.indptr[:-1])
+        if size.min() <= 0:
+            raise SolveFailure(Status.RANK_LOSS)
+        columns = np.repeat(size, np.diff(matrix.indptr))
+        structure = (matrix.indices, matrix.indptr)
+        matrix = sp.csc_array((matrix.data / columns, *structure), shape=matrix.shape)
+        scaled, row_size = _scale_rows(matrix)
+        rows = sp.csr_array(scaled)
+        b = b / row_size
+        if guess is not None:
+            guess = guess * size
+        is_step = guess is None
+        limit = self._limit if is_step and self._limited else self.MAX_LIMIT
+        is_new = self._ilu is None
+        if is_new:
+            self._factorize(scaled)
+        solution, iterations = self._iterate(rows, b, guess, limit)
+        if solution is None and not is_new:
+            self._factorize(scaled)
+            solution, iterations = self._iterate(rows, b, guess, limit)
+        if solution is None:
+            if is_step:
+                self._limit = min(2 * self._limit, self.MAX_LIMIT)
+            raise SolveFailure(Status.LINEAR_FAILED)
+
+        if is_step:
+            self._last_step = iterations
+            if self._reference is None:
+                self._reference = iterations
+            elif iterations > 1.5 * self._reference + 10:
+                self.forget()
+        else:
+            # A new point of the curve
+            needed = max(iterations, self._last_step)
+            self._limit = min(max(self.MIN_LIMIT, 5 * needed), self.MAX_LIMIT)
+        return solution / size
+
+    def _factorize(self, matrix: sp.csc_array) -> None:
+        self._reference = None
+        try:
+            self._ilu = spilu(
+                matrix,
+                drop_tol=self.DROP_TOL,
+                fill_factor=self.FILL_FACTOR,
+                permc_spec="NATURAL",
+                diag_pivot_thresh=0.0,
+                options={"SymmetricMode": True},
+            )
+        except RuntimeError:
+            raise SolveFailure(Status.LINEAR_FAILED) from None
+
+    def _iterate(
+        self, matrix: sp.csr_array, b: F64Array, guess: F64Array | None, limit: int
+    ) -> tuple[F64Array | None, int]:
+        """Return the solution, or None without convergence, and the iterations."""
+        precondition = self._ilu.solve
+        iterations = 0
+
+        def count(_: object) -> None:
+            nonlocal iterations
+            iterations += 1
+
+        with np.errstate(all="ignore"):
+            tolerance = self.STEP_TOL if guess is None else self.TANGENT_TOL
+            tolerance *= norm(b)
+            start = np.zeros(b.size) if guess is None else guess
+            residual = b - matrix @ start
+            if norm(residual) <= tolerance:
+                return start, 0
+            # Preconditioned from the right, so that the residual is the true one
+            operator = LinearOperator(
+                matrix.shape, matvec=lambda v: matrix @ precondition(v), dtype=np.float64
+            )
+            restart = min(self.RESTART, b.size)
+            y, _ = gmres(
+                operator,
+                residual,
+                rtol=0.0,
+                atol=tolerance,
+                restart=restart,
+                maxiter=math.ceil(limit / restart),
+                callback=count,
+                callback_type="pr_norm",
+            )
+            solution = start + precondition(y)
+            converged = norm(b - matrix @ solution) <= 10 * tolerance
+        return (solution if converged else None), iterations
+
+
+SOLVERS: dict[LinearSolverName, type[DirectSolver | IterativeSolver]] = {
+    "direct": DirectSolver,
+    "iterative": IterativeSolver,
+}
+
+
 class SparseCorrector:
-    """Newton corrector with a sparse LU factorization.
+    """Newton corrector with a sparse Jacobian.
 
     Parameters
     ----------
     homotopy : Homotopy
         Homotopy map, whose Jacobian is sparse.
+    solver : LinearSolver
+        Method that solves the linear systems.
     """
 
-    def __init__(self, homotopy: Homotopy) -> None:
+    def __init__(self, homotopy: Homotopy, solver: LinearSolver) -> None:
         self._homotopy = homotopy
+        self._solver = solver
         self._n = homotopy.n
         self._pattern: AugmentedPattern | None = None
 
@@ -269,12 +491,13 @@ class SparseCorrector:
         """Compute the unit tangent at `y`, at an acute angle with `previous`."""
         linearization = self._homotopy.derivatives(y)
         try:
-            yp = self._kernel(linearization, previous)
+            yp = self._kernel(linearization, previous, guess=previous)
         except SolveFailure:
             # The kernel may be orthogonal to `previous`. Use a vector without any
             # structure, which it is not orthogonal to, unless the rank is really lost
             vector = 1 + np.sin(np.arange(1.0, self._n + 2))
-            yp = self._kernel(linearization, vector / norm(vector))
+            vector /= norm(vector)
+            yp = self._kernel(linearization, vector, guess=np.zeros(self._n + 1))
         yp /= norm(yp)
         return yp if yp @ previous >= 0 else -yp
 
@@ -302,7 +525,8 @@ class SparseCorrector:
         return None
 
     def begin_final_search(self, y: F64Array, yp: F64Array) -> None:
-        """Do nothing, because `correct` does not depend on the previous points."""
+        """Prepare the linear solver; `correct` does not depend on previous points."""
+        self._solver.begin_final_search()
 
     def correct(self, z: F64Array, yp: F64Array) -> F64Array:
         """Compute the Newton step at `z`, in the hyperplane normal to `yp`."""
@@ -312,26 +536,34 @@ class SparseCorrector:
         rhs[:-1] = -rho[pattern.order]
         return self._solve(pattern, matrix, rhs)
 
-    def _kernel(self, linearization: Linearization, vector: F64Array) -> F64Array:
+    def _kernel(
+        self, linearization: Linearization, vector: F64Array, guess: F64Array
+    ) -> F64Array:
         """Find the vector in the kernel whose scalar product with `vector` is one."""
         pattern, matrix, size = self._assemble(linearization, vector)
         rhs = np.zeros(self._n + 1)
         rhs[-1] = size
-        return self._solve(pattern, matrix, rhs)
+        ordered = np.append(guess[1:][pattern.order], guess[0])
+        return self._solve(pattern, matrix, rhs, ordered)
 
     def _assemble(
         self, linearization: Linearization, last_row: F64Array
     ) -> tuple[AugmentedPattern, sp.csc_array, float]:
         jac: Any = linearization.jac
         if self._pattern is None or not self._pattern.matches(jac):
-            self._pattern = AugmentedPattern(jac)
+            self._pattern = AugmentedPattern(jac, self._solver.find_order)
+            self._solver.forget()
         return self._pattern, *self._pattern.assemble(linearization, last_row)
 
     def _solve(
-        self, pattern: AugmentedPattern, matrix: sp.csc_array, rhs: F64Array
+        self,
+        pattern: AugmentedPattern,
+        matrix: sp.csc_array,
+        rhs: F64Array,
+        guess: F64Array | None = None,
     ) -> F64Array:
         """Solve a system, and return the solution in the order `(lam, x)`."""
-        solution = LinearSystem(matrix).solve(rhs)
+        solution = self._solver.solve(matrix, rhs, guess)
         z = np.empty(self._n + 1)
         z[0] = solution[-1]
         z[1:][pattern.order] = solution[:-1]

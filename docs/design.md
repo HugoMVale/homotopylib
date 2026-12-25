@@ -175,38 +175,36 @@ estimate, and does not depend on the scale of the equations or of the unknowns.
 ### Iterative
 
 The cost of a sparse LU factorization grows fast in three dimensions. As in hompack,
-`linear_solver='iterative'` will select GMRES with an incomplete factorization, for problems whose
+`linear_solver='iterative'` selects GMRES with an incomplete factorization, for problems whose
 factors take too much time or memory.
 
 **Preconditioner.** hompack uses ILU(0), which SciPy does not have, and which would be slow in pure
-Python. SciPy's `spilu` drops small elements instead of following a fixed pattern. Applied to the
-same ordered matrix as the direct solver, it needs few iterations.
+Python. SciPy's `spilu` drops small elements instead of following a fixed pattern. It is applied to
+the augmented matrix after:
 
-A throwaway prototype gave these times for complete solves, in seconds (single runs, 2 cores; the
-prototype column is the best of three settings of `spilu`):
+- ordering it with the reverse Cuthill-McKee method, which suits incomplete factors better than the
+  minimum-degree order of the direct solver;
+- scaling its rows *and columns*. Without the latter, elements that matter would be dropped if the
+  unknowns have different units. ILU(0) does not have this problem.
 
-| Problem | n | Direct | Prototype | hompack, iterative |
+The factorization is reused for the next matrices until the iterations increase by about half. A
+typical solve needs 4 factorizations instead of 35.
+
+**Iterations.** `scipy.sparse.linalg.gmres` is used as it is. It does not detect stagnation, unlike
+the one of hompack, so a limit plays that role: 5 times what the last point of the curve needed, and
+at least 100. If it is exceeded, the step size is reduced and the limit is doubled.
+
+**Speed**, complete solves in seconds, 2 cores:
+
+| Problem | n | Direct | Iterative | hompack, iterative |
 |:--|--:|--:|--:|--:|
-| Bratu 3D | 8,000 | 17.9 | 1.2 | 0.27 |
-| Bratu 3D, non-symmetric | 8,000 | 5.8 | 1.2 | 0.30 |
-| Bratu 3D | 27,000 | not run | 9.7 | 2.2 |
-| Bratu 2D | 22,500 | 9.2 | 5.5 | 9.0 |
-| Fold, 520 steps | 100 | 0.64 | 0.76 | 0.22 |
+| Bratu 3D | 8,000 | 15.4 | 0.5 | 0.3 |
+| Bratu 3D, non-symmetric | 8,000 | 6.7 | 0.5 | 0.3 |
+| Bratu 3D | 27,000 | not run | 3.4 | 1.6 |
+| Bratu 2D | 22,500 | 6.5 | 5.6 | 8.4 |
 
-- On the 8,000 unknowns and on the small problems, the best setting took the same steps and Jacobian
-  evaluations as the direct solver, and gave the same solution.
-- The best setting differs: little fill-in in three dimensions, more in two. Since the direct solver
-  remains the right choice in two, the setting will be chosen for three.
-- hompack is about 4 times faster in three dimensions. Reusing the preconditioner may reduce the
-  difference.
-- The direct solver stays the default. The iterative one can fail, and may not detect a loss of rank;
-  both are also true in hompack.
-
-`scipy.sparse.linalg.gmres` is used as it is. It does not detect stagnation, unlike the one of
-hompack, so a limit of iterations plays that role: a few times what the last point of the curve
-needed. If it is exceeded, the step size is reduced.
-
-There will be no parameters for the preconditioner in the first version, to keep the freedom to
+The direct solver stays the default. The iterative one can fail, and may not detect a loss of rank;
+both are also true in hompack. There are no parameters for the preconditioner, to keep the freedom to
 improve it.
 
 ## 6. Code structure

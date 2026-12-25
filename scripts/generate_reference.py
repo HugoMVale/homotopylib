@@ -22,11 +22,14 @@ sys.path.insert(0, str(ROOT / "tests"))
 from problems import PROBLEMS, Problem  # noqa: E402
 
 
-def solve(problem: Problem, *, analytical: bool) -> dict[str, Any]:
+def solve(
+    problem: Problem, *, analytical: bool, linear_solver: str = "direct"
+) -> dict[str, Any]:
     """Solve a problem with the quasi-Newton method, and return what is compared."""
     tolerances = dict(problem.tolerances)
     common: dict[str, Any] = {
         "jac_sparsity": problem.sparsity,
+        "linear_solver": linear_solver,
         "method": "quasi-newton",
         "max_steps": 5000,
         "rtol": tolerances.pop("rtol", None),
@@ -58,17 +61,22 @@ def solve(problem: Problem, *, analytical: bool) -> dict[str, Any]:
     }
 
 
+def solve_all(problem: Problem) -> dict[str, Any]:
+    """Solve a problem with every option that is compared."""
+    results = {
+        "analytical": solve(problem, analytical=True),
+        "2-point": solve(problem, analytical=False),
+    }
+    if problem.sparsity is not None:
+        results["iterative"] = solve(problem, analytical=True, linear_solver="iterative")
+    return results
+
+
 def main() -> None:
-    """Solve all problems, with and without the analytical Jacobian."""
+    """Solve all problems."""
     data = {
         "hompack": version("hompack"),
-        "problems": {
-            name: {
-                "analytical": solve(problem, analytical=True),
-                "2-point": solve(problem, analytical=False),
-            }
-            for name, problem in PROBLEMS.items()
-        },
+        "problems": {name: solve_all(problem) for name, problem in PROBLEMS.items()},
     }
     path = ROOT / "tests" / "reference" / "hompack.json"
     path.write_text(json.dumps(data, indent=2) + "\n")

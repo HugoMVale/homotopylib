@@ -32,7 +32,7 @@ MESSAGES: dict[Status, str] = {
     Status.STOPPED: "The solve was stopped by `callback`.",
     Status.LINEAR_FAILED: (
         "A sparse linear system could not be solved accurately, which a smaller step "
-        "could not avoid."
+        "could not avoid; if `linear_solver` is 'iterative', try 'direct'."
     ),
 }
 
