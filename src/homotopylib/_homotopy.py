@@ -39,7 +39,7 @@ class Linearization(NamedTuple):
     shift: float
 
 
-def _reshape(array: NDArray[Any], name: str, shape: tuple[int, ...]) -> NDArray[Any]:
+def reshape(array: NDArray[Any], name: str, shape: tuple[int, ...]) -> NDArray[Any]:
     """Check the shape of a value returned by the user."""
     if array.shape == shape:
         return array
@@ -58,7 +58,7 @@ def as_float_array(value: ArrayLike, name: str, shape: tuple[int, ...]) -> F64Ar
     array = np.asarray(value)
     if not np.can_cast(array.dtype, np.float64, casting="same_kind"):
         raise TypeError(f"`{name}` must return real numbers, but got {array.dtype}.")
-    return _reshape(array, name, shape).astype(np.float64, copy=False)
+    return reshape(array, name, shape).astype(np.float64, copy=False)
 
 
 def _as_csc(matrix: Any, shape: tuple[int, int]) -> sp.csc_array:
@@ -117,6 +117,8 @@ class Homotopy:
         the Jacobian.
     njev : int
         Number of calls of `jac`, also if they fail.
+    low_precision : bool
+        Whether `fun` has returned numbers with less than double precision.
     """
 
     def __init__(
@@ -133,6 +135,7 @@ class Homotopy:
         self.n = x0.size
         self.nfev = 0
         self.njev = 0
+        self.low_precision = False
         self._fun = fun
         self._jac = jac
         self._args = args
@@ -212,8 +215,11 @@ class Homotopy:
                     f"With `jac='cs'`, `{name}` must return complex numbers if its "
                     f"argument is complex, but got {array.dtype}."
                 )
-            return _reshape(array, name, (self.n,)).astype(np.complex128)
-        return as_float_array(value, name, (self.n,)).copy()
+            return reshape(array, name, (self.n,)).astype(np.complex128)
+        array = np.asarray(value)
+        if array.dtype.kind == "f" and array.dtype.itemsize < 8:
+            self.low_precision = True
+        return as_float_array(array, name, (self.n,)).copy()
 
     def _combine(self, y: F64Array, value: F64Array) -> tuple[F64Array, F64Array]:
         """Return the map and its derivative with respect to `lam`, given `fun(x)`."""
