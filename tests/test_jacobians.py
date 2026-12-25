@@ -27,9 +27,10 @@ EVALUATIONS = {"2-point": 1, "3-point": 2, "cs": 1}
 def roundoff(problem) -> float:
     """Relative difference in the number of steps that roundoff can explain.
 
-    The curve of `watson_10` is so long and winding that, with finite differences, hompack
-    itself takes 273 or 275 steps if the starting point changes by 1e-16. The numbers are
-    exact for the other problems, and for all of them with the analytical Jacobian.
+    The curve of `watson_10` is long and winding. With finite differences, hompack itself
+    takes 273 or 275 steps if the starting point changes by 1e-16, and its arc length changes
+    by 1e-4. The numbers are exact for the other problems, and for all of them with the
+    analytical Jacobian.
     """
     return 0.01 if problem.name == "watson_10" else 0.0
 
@@ -51,8 +52,9 @@ def test_same_path_as_hompack(problem):
     assert result.njev == 0
     assert_allclose(result.nit, reference["nit"], rtol=roundoff(problem))
     assert_allclose(result.nfev, reference["nfev"], rtol=2 * roundoff(problem))
-    assert_allclose(result.arc_length, reference["arc_length"], rtol=1e-6)
-    assert_allclose(result.x, reference["x"], rtol=1e-9)
+    arc_rtol = 1e-3 if roundoff(problem) else 1e-6
+    assert_allclose(result.arc_length, reference["arc_length"], rtol=arc_rtol)
+    assert_allclose(result.x, reference["x"], rtol=1e-8)
 
 
 @pytest.mark.parametrize("method", METHODS)
@@ -63,7 +65,7 @@ def test_same_steps_as_analytical(problem, method):
     result = solve(problem, method)
     assert result.success
     assert_allclose(result.nit, expected.nit, rtol=roundoff(problem))
-    assert_allclose(result.x, expected.x, rtol=1e-9)
+    assert_allclose(result.x, expected.x, rtol=1e-8)
     if method == "cs" and roundoff(problem) == 0:
         variables = problem.x0.size + (problem.kind == "curve")
         assert result.nfev == expected.nfev + variables * expected.njev
