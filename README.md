@@ -50,8 +50,8 @@ problems, the [Python bindings](https://github.com/HugoMVale/hompack-python) to 
 
 ## Documentation
 
-The [user guide](https://github.com/HugoMVale/homotopylib/tree/main/docs/guide) explains how to choose
-the Jacobian, how to solve large problems, and what to do when a solve fails.
+The [documentation](https://hugomvale.github.io/homotopylib/) has a user guide, which explains how to choose
+the Jacobian, how to solve large problems, and what to do when a solve fails, and the API reference.
 
 ## Licence
 

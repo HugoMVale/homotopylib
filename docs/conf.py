@@ -31,6 +31,7 @@ intersphinx_mapping = {
 
 html_theme = "pydata_sphinx_theme"
 html_title = "homotopylib"
+html_baseurl = "https://hugomvale.github.io/homotopylib/"
 html_theme_options = {
     "github_url": "https://github.com/HugoMVale/homotopylib",
     "show_toc_level": 2,

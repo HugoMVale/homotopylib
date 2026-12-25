@@ -9,4 +9,5 @@ authors:
     family-names: Vale
     orcid: 'https://orcid.org/0000-0003-1869-7355'
 repository-code: 'https://github.com/HugoMVale/homotopylib'
+url: 'https://hugomvale.github.io/homotopylib/'
 license: MIT

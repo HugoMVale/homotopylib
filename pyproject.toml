@@ -26,6 +26,7 @@ classifiers = [
 dependencies = ["numpy>=1.26", "scipy>=1.13"]
 
 [project.urls]
+Documentation = "https://hugomvale.github.io/homotopylib/"
 Repository = "https://github.com/HugoMVale/homotopylib"
 Changelog = "https://github.com/HugoMVale/homotopylib/blob/main/CHANGELOG.md"
 
