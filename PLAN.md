@@ -3,7 +3,7 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** M2 is in review.
+**Current state:** M3 is in review.
 
 ## How it works
 
@@ -17,8 +17,8 @@ This file is the single place where progress is tracked. The design is in
 |:--|:--|:--|
 | M0 Design and plan | | done |
 | M1 Project setup | M0 | done |
-| M2 Dense solver (`qf`) | M1 | in review |
-| M3 Finite differences and curve tracking | M2 | not started |
+| M2 Dense solver (`qf`) | M1 | done |
+| M3 Finite differences and curve tracking | M2 | in review |
 | M4 Sparse solver (`qs`) | M3 | not started |
 | M5 Automatic differentiation | M4 | not started |
 | M6 Performance, documentation, release 0.1 | M5 | not started |
@@ -54,11 +54,10 @@ problems, and the rank-loss, lost-curve and corrector-failure statuses are each 
 
 ## M3 Finite differences and curve tracking
 
-- [ ] Dense `'2-point'`, `'3-point'` and `'cs'`
-- [ ] `track_curve`, with the step in `lambda` reversed near 1
+- [x] Dense `'2-point'`, `'3-point'` and `'cs'`
+- [x] `track_curve`, with the step in `lambda` reversed near 1
 - [x] Non-finite values: step reduction, and status if unavoidable (done in M2)
-- [ ] Validation, exceptions, array copies, threads, nested solves (done in M2 for `root` and
-  `fixed_point`)
+- [x] Validation, exceptions, array copies, threads, nested solves (mostly done in M2)
 
 **Done when** solves without `jac` match the evaluation counts of hompack for all three problem
 types, and every dense status code is tested.
@@ -116,3 +115,6 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | Pure Python, slower than Fortran for small problems | Q5 |
 | 2026-12-25 | Unattainable tolerances are increased within the solve, without a restart | There is no `restart`; hompack-python hides it too |
 | 2026-12-25 | A step size below the smallest meaningful one is raised without relaxing `rtol` and `atol` | Departs from hompack, which also relaxes them although they are not the cause |
+| 2026-12-25 | The derivative with respect to `lam` never uses points outside [0, 1], also for `'3-point'` | The map may not be defined there |
+| 2026-12-25 | `'cs'` raises an error if the function returns real numbers | The Jacobian would silently be zero |
+| 2026-12-25 | Parity of `watson_10` with finite differences is checked within 1% (steps) and 2% (`nfev`) | hompack itself takes 273 or 275 steps if `x0` changes by 1e-16 |

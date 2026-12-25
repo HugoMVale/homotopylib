@@ -12,15 +12,20 @@ from problems import PROBLEMS, brown_f, brown_jac
 from scipy.optimize import OptimizeResult, OptimizeWarning
 
 import homotopylib
-from homotopylib import fixed_point, root
+from homotopylib import fixed_point, root, track_curve
 from homotopylib._dense import DenseCorrector
-from homotopylib._homotopy import Linearization
+from homotopylib._homotopy import Homotopy, Kind
 from homotopylib._result import MESSAGES, SolveFailure, Status
 from homotopylib._tracker import Settings, Tracker
 
 REFERENCE = json.loads((Path(__file__).parent / "reference" / "hompack.json").read_text())
-DENSE = [p for p in PROBLEMS.values() if p.sparsity is None and p.kind != "curve"]
+DENSE = [problem for problem in PROBLEMS.values() if problem.sparsity is None]
 EPS = np.finfo(float).eps
+
+
+def solver(problem):
+    """Public function that solves a test problem."""
+    return track_curve if problem.kind == "curve" else getattr(homotopylib, problem.kind)
 
 
 def cubic(x):
@@ -40,8 +45,9 @@ def cubic_jac(x):
 def test_same_path_as_hompack(problem):
     """The steps, the evaluations and the curve are those of the Fortran library."""
     reference = REFERENCE["problems"][problem.name]["analytical"]
-    solve = getattr(homotopylib, problem.kind)
-    result = solve(problem.fun, problem.x0, jac=problem.jac, **problem.tolerances)
+    result = solver(problem)(
+        problem.fun, problem.x0, jac=problem.jac, **problem.tolerances
+    )
     assert result.success
     assert (result.nit, result.nfev, result.njev) == (
         reference["nit"],
@@ -129,37 +135,7 @@ def test_unattainable_tolerances(kwargs):
     assert_allclose(result.x, 1.0, rtol=1e-8)
 
 
-# Failures of the algorithm, with maps that `root` cannot produce
-
-
-class Curve:
-    """Scalar homotopy map given by a function and its Jacobian."""
-
-    n = 1
-
-    def __init__(self, rho, jac):
-        self._rho = rho
-        self._jac = jac
-
-    def value(self, y):
-        """Evaluate the map."""
-        return np.array([self._rho(*y)])
-
-    def linearize(self, y):
-        """Evaluate the map and its derivatives."""
-        drho_dlam, drho_dx = self._jac(*y)
-        return Linearization(
-            self.value(y), np.array([drho_dlam]), np.array([[drho_dx]]), 1.0, 0.0
-        )
-
-
-def curve_corrector(rho, jac) -> DenseCorrector:
-    """Create the corrector for a scalar homotopy map."""
-    homotopy: Any = Curve(rho, jac)
-    return DenseCorrector(homotopy)
-
-
-SETTINGS = Settings(1e-10, 1e-10, 5e-6, 5e-6, 1000, 1e-15, 1.0, 0.1, 7.0)
+# Failures and difficulties of curves
 
 
 @pytest.mark.parametrize(
@@ -173,8 +149,9 @@ SETTINGS = Settings(1e-10, 1e-10, 5e-6, 5e-6, 1000, 1e-15, 1.0, 0.1, 7.0)
 )
 def test_terminal_failures(rho, jac, status):
     """The failures of the Fortran tests of hompack have the same outcome."""
-    tracker = Tracker(curve_corrector(rho, jac), np.zeros(1), SETTINGS)
-    assert tracker.run() == status
+    result = track_curve(rho, 0.0, jac=jac)
+    assert (result.success, result.status) == (False, status)
+    assert result.nfev > 0
 
 
 def test_curve_with_folds():
@@ -187,29 +164,48 @@ def test_curve_with_folds():
         return 1.0, -(6 * x**2 - 6 * x + 1.2) / 0.7
 
     lams = []
-    tracker = Tracker(
-        curve_corrector(rho, jac),
-        np.zeros(1),
-        SETTINGS,
-        lambda tracker: bool(lams.append(tracker.y[0])),
-    )
-    assert tracker.run() is Status.SUCCESS
+    result = track_curve(rho, 0.0, jac=jac, callback=lambda r: lams.append(r.lam))
+    assert result.success
     assert np.min(np.diff(lams)) < 0
-    assert_allclose(rho(1.0, tracker.y[1]), 0.0, atol=1e-9)
+    assert_allclose(rho(1.0, result.x), 0.0, atol=1e-9)
+
+
+def test_curve_arguments():
+    """The Jacobian is not transposed, and extra arguments are passed on."""
+    matrix = np.array([[2.0, 1.0, 0.0], [0.0, 3.0, -1.0], [0.5, 0.0, 2.0]])
+
+    def rho(lam, x, a, b):
+        assert isinstance(lam, float | complex)
+        return a @ x + 0.1 * x**3 - lam * b
+
+    def jac(lam, x, a, b):
+        return -b, a + np.diag(0.3 * x**2)
+
+    args = (matrix, np.array([1.0, 2.0, 3.0]))
+    result = track_curve(rho, np.zeros(3), args, jac=jac)
+    assert_allclose(rho(1.0, result.x, *args), 0.0, atol=1e-9)
+    # A wrong Jacobian would need more evaluations
+    expected = track_curve(rho, np.zeros(3), args, jac="cs")
+    assert result.nit == expected.nit
+    assert result.nfev == expected.nfev - 4 * result.njev
 
 
 def test_rank_loss_does_not_depend_on_scale():
     """A regular but very small or large Jacobian is not a loss of rank."""
-    for scale in (1e-100, 1e100):
-        corrector = curve_corrector(
-            lambda lam, x: 0.0, lambda lam, x, s=scale: (s, 2 * s)
-        )
-        yp = corrector.tangent(np.zeros(2), np.array([1.0, 0.0]))
-        assert_allclose(yp, np.array([2.0, -1.0]) / np.sqrt(5))
 
-    corrector = curve_corrector(lambda lam, x: 0.0, lambda lam, x: (0.0, 0.0))
+    def corrector(scale):
+        def jac(lam, x):
+            return scale, 2 * scale
+
+        homotopy = Homotopy(Kind.CURVE, lambda lam, x: 0.0, jac, np.zeros(1))
+        return DenseCorrector(homotopy)
+
+    y, previous = np.zeros(2), np.array([1.0, 0.0])
+    for scale in (1e-100, 1e100):
+        yp = corrector(scale).tangent(y, previous)
+        assert_allclose(yp, np.array([2.0, -1.0]) / np.sqrt(5))
     with pytest.raises(SolveFailure):
-        corrector.tangent(np.zeros(2), np.array([1.0, 0.0]))
+        corrector(0.0).tangent(y, previous)
 
 
 def test_end_point_without_overshoot():
@@ -417,9 +413,9 @@ def test_exceptions_are_propagated(name, error):
     ("kwargs", "error", "match"),
     [
         ({"fun": 1}, TypeError, "`fun`"),
-        ({"jac": 1}, TypeError, "`jac`"),
+        ({"jac": 1}, ValueError, "`jac`"),
         ({"callback": 1}, TypeError, "`callback`"),
-        ({"jac": None}, NotImplementedError, "`jac`"),
+        ({"jac": "4-point"}, ValueError, "`jac`"),
         ({"x0": []}, ValueError, "`x0`"),
         ({"x0": np.zeros((2, 2))}, ValueError, "`x0`"),
         ({"x0": np.nan}, ValueError, "`x0`"),
@@ -445,6 +441,24 @@ def test_invalid_arguments(kwargs, error, match):
     kwargs: dict[str, Any] = {"fun": cubic, "x0": 0.0, "jac": cubic_jac, **kwargs}
     with pytest.raises(error, match=match):
         root(**kwargs)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "error", "match"),
+    [
+        ({"rho": 1}, TypeError, "`rho` must be callable"),
+        ({"rho": lambda lam, x: [1.0, 2.0]}, ValueError, "`rho` must return"),
+        ({"jac": lambda lam, x: 1.0}, TypeError, "tuple"),
+        ({"jac": lambda lam, x: (1.0, 1.0, 1.0)}, TypeError, "tuple"),
+        ({"jac": lambda lam, x: ([1.0, 2.0], 1.0)}, ValueError, "`jac` must return"),
+        ({"jac": lambda lam, x: (1.0, [1.0, 2.0])}, ValueError, "`jac` must return"),
+    ],
+)
+def test_invalid_curve_arguments(kwargs, error, match):
+    """Invalid arguments and return values of curves are rejected."""
+    kwargs = {"rho": lambda lam, x: x - lam, "jac": lambda lam, x: (-1.0, 1.0), **kwargs}
+    with pytest.raises(error, match=match):
+        track_curve(kwargs["rho"], 0.0, jac=kwargs["jac"])
 
 
 def test_step_settings():

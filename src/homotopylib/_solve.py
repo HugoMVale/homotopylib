@@ -12,10 +12,11 @@ from scipy.optimize import OptimizeResult, OptimizeWarning
 
 from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind
+from homotopylib._numdiff import METHODS
 from homotopylib._numerics import EPS
 from homotopylib._result import MESSAGES, Status
 from homotopylib._tracker import Settings, Tracker
-from homotopylib._typing import F64Array
+from homotopylib._typing import DifferenceMethod, F64Array
 
 
 def _validate_x0(x0: ArrayLike) -> F64Array:
@@ -96,17 +97,19 @@ def _solve(
     fun: Callable[..., ArrayLike],
     x0: ArrayLike,
     args: Any,
-    jac: Callable[..., ArrayLike] | None,
+    jac: Callable[..., Any] | DifferenceMethod | None,
     callback: Callable[[OptimizeResult], object] | None,
     **options: Any,
 ) -> OptimizeResult:
     """Solve a problem. The arguments are those of the public functions."""
     if not callable(fun):
-        raise TypeError("`fun` must be callable.")
+        name = "rho" if kind is Kind.CURVE else "fun"
+        raise TypeError(f"`{name}` must be callable.")
     if jac is None:
-        raise NotImplementedError("Finite differences are not available yet; pass `jac`.")
-    if not callable(jac):
-        raise TypeError("`jac` must be callable or None.")
+        jac = "2-point"
+    if not callable(jac) and not (isinstance(jac, str) and jac in METHODS):
+        names = ", ".join(map(repr, METHODS))
+        raise ValueError(f"`jac` must be callable, None, or one of: {names}.")
     if callback is not None and not callable(callback):
         raise TypeError("`callback` must be callable or None.")
     if not isinstance(args, tuple):
@@ -161,7 +164,7 @@ def root(
     x0: ArrayLike,
     args: Any = (),
     *,
-    jac: Callable[..., ArrayLike] | None = None,
+    jac: Callable[..., ArrayLike] | DifferenceMethod | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -191,10 +194,18 @@ def root(
         Starting point, of shape (n,).
     args : tuple, optional
         Extra arguments of `fun` and `jac`.
-    jac : callable
-        Jacobian ``jac(x, *args)`` of `fun`, an array of shape (n, n) whose element (i, j)
-        is the derivative of ``fun(x)[i]`` with respect to ``x[j]``. It is required in
-        this version.
+    jac : callable or {'2-point', '3-point', 'cs'}, optional
+        Jacobian of `fun`, or the way to approximate it:
+
+        * callable : function ``jac(x, *args)`` that returns an array of shape (n, n). Its
+          element (i, j) is the derivative of ``fun(x)[i]`` with respect to ``x[j]``. The
+          function can come from an automatic differentiation library.
+        * '2-point' (default) : forward differences, with ``n`` evaluations of `fun` per
+          Jacobian.
+        * '3-point' : central differences, more accurate, with ``2*n`` evaluations.
+        * 'cs' : complex step, as accurate as an analytical Jacobian, with ``n``
+          evaluations. `fun` must be analytic, and also work for complex ``x``; for
+          example, it must not use ``abs`` or the real part of a number.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -253,9 +264,10 @@ def root(
         nit : int
             Number of steps along the curve.
         nfev : int
-            Number of evaluations of `fun`.
+            Number of evaluations of `fun`, including those that approximate the
+            Jacobian.
         njev : int
-            Number of evaluations of `jac`.
+            Number of evaluations of `jac`; zero if it is approximated.
         rtol : float
             Relative tolerance in effect at the end of the solve.
         atol : float
@@ -269,6 +281,7 @@ def root(
     See Also
     --------
     fixed_point : Find a fixed point of a function.
+    track_curve : Follow the curve of solutions of any homotopy map.
 
     Notes
     -----
@@ -276,6 +289,9 @@ def root(
     twice continuously differentiable and :math:`x \cdot f(x) \ge 0` on its surface.
     The sign of `fun` therefore matters: if a solve fails, it can be worth trying
     ``-fun(x)``.
+
+    With finite differences, a Jacobian that loses rank may not be detected, and the solve
+    may instead end with another status.
 
     The curve is followed with a predictor-corrector algorithm. The corrector is a
     quasi-Newton iteration that usually evaluates the Jacobian only once per step. This is
@@ -312,6 +328,11 @@ def root(
     True
     >>> np.round(sol.x, 7)
     array([0.8411639, 0.1588361])
+
+    Without `jac`, the Jacobian is approximated by finite differences:
+
+    >>> np.round(root(fun, [0, 0]).x, 7)
+    array([0.8411639, 0.1588361])
     """
     return _solve(
         Kind.ROOT,
@@ -337,7 +358,7 @@ def fixed_point(
     x0: ArrayLike,
     args: Any = (),
     *,
-    jac: Callable[..., ArrayLike] | None = None,
+    jac: Callable[..., ArrayLike] | DifferenceMethod | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -366,9 +387,9 @@ def fixed_point(
         Starting point, of shape (n,).
     args : tuple, optional
         Extra arguments of `fun` and `jac`.
-    jac : callable
-        Jacobian ``jac(x, *args)`` of `fun`, of shape (n, n). It is required in this
-        version.
+    jac : callable or {'2-point', '3-point', 'cs'}, optional
+        Jacobian ``jac(x, *args)`` of `fun`, of shape (n, n), or the way to approximate
+        it; see `root`. The default is '2-point'.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -398,6 +419,7 @@ def fixed_point(
     See Also
     --------
     root : Find a root of a function. It describes the method and the result.
+    track_curve : Follow the curve of solutions of any homotopy map.
 
     Notes
     -----
@@ -408,13 +430,128 @@ def fixed_point(
     --------
     >>> import numpy as np
     >>> from homotopylib import fixed_point
-    >>> sol = fixed_point(np.cos, 0.0, jac=lambda x: -np.sin(x))
+    >>> sol = fixed_point(np.cos, 0.0)
     >>> np.round(sol.x, 7)
     array([0.7390851])
     """
     return _solve(
         Kind.FIXED_POINT,
         fun,
+        x0,
+        args,
+        jac,
+        callback,
+        rtol=rtol,
+        atol=atol,
+        maxiter=maxiter,
+        track_rtol=track_rtol,
+        track_atol=track_atol,
+        min_step=min_step,
+        max_step=max_step,
+        min_factor=min_factor,
+        max_factor=max_factor,
+    )
+
+
+def track_curve(
+    rho: Callable[..., ArrayLike],
+    x0: ArrayLike,
+    args: Any = (),
+    *,
+    jac: Callable[..., tuple[ArrayLike, ArrayLike]] | DifferenceMethod | None = None,
+    rtol: float = 1e-10,
+    atol: float = 1e-10,
+    maxiter: int = 1000,
+    callback: Callable[[OptimizeResult], object] | None = None,
+    track_rtol: float | None = None,
+    track_atol: float | None = None,
+    min_step: float | None = None,
+    max_step: float | None = None,
+    min_factor: float = 0.1,
+    max_factor: float = 7.0,
+) -> OptimizeResult:
+    r"""Follow the curve of solutions of a homotopy map.
+
+    The solutions of :math:`\rho(\lambda, x) = 0` are followed from :math:`x = x_0` at
+    :math:`\lambda = 0` to :math:`\lambda = 1`. The curve can have turning points, where
+    :math:`\lambda` starts to decrease or to increase.
+
+    Parameters
+    ----------
+    rho : callable
+        Homotopy map ``rho(lam, x, *args)``, where ``lam`` is a number and ``x`` an array
+        of shape (n,). It must return an array of shape (n,).
+    x0 : array_like
+        Solution at ``lam = 0``, of shape (n,).
+    args : tuple, optional
+        Extra arguments of `rho` and `jac`.
+    jac : callable or {'2-point', '3-point', 'cs'}, optional
+        Jacobian of `rho`, or the way to approximate it; see `root`. The function
+        ``jac(lam, x, *args)`` must return a tuple ``(drho_dlam, drho_dx)`` with the
+        derivatives with respect to ``lam``, of shape (n,), and to ``x``, of shape (n, n).
+        The approximations need the evaluations of one more variable, ``lam``. The default
+        is '2-point'.
+    rtol : float, optional
+        Relative tolerance of the solution. The default is 1e-10.
+    atol : float, optional
+        Absolute tolerance of the solution. The default is 1e-10.
+    maxiter : int, optional
+        Maximum number of steps along the curve. The default is 1000.
+    callback : callable, optional
+        Function called after every step along the curve; see `root`.
+    track_rtol : float, optional
+        Relative tolerance of the points along the curve; see `root`.
+    track_atol : float, optional
+        Absolute tolerance of the points along the curve; see `root`.
+    min_step : float, optional
+        Minimum length of a step; see `root`.
+    max_step : float, optional
+        Maximum length of a step; see `root`.
+    min_factor : float, optional
+        Minimum ratio between the lengths of consecutive steps; see `root`.
+    max_factor : float, optional
+        Maximum ratio between the lengths of consecutive steps; see `root`.
+
+    Returns
+    -------
+    OptimizeResult
+        Solution at ``lam = 1`` and information about the solve; see `root` for the
+        fields.
+
+    See Also
+    --------
+    root : Find a root of a function. It describes the method and the result.
+    fixed_point : Find a fixed point of a function.
+
+    Notes
+    -----
+    The map must be twice continuously differentiable, and its Jacobian with respect to
+    ``(lam, x)`` must have full rank along the curve. At ``lam = 0``, the Jacobian with
+    respect to ``x`` must be nonsingular. `x0` is not checked: if it is not a solution,
+    the first step goes to a nearby curve.
+
+    `rho` can be evaluated at values of ``lam`` slightly above 1, because the last step
+    usually passes the end of the curve.
+
+    Examples
+    --------
+    Follow the steady states of an exothermic reaction, from no heat release to its full
+    value, through two turning points:
+
+    >>> import numpy as np
+    >>> from homotopylib import track_curve
+    >>> def rho(lam, x, heat):
+    ...     return x - lam*heat*np.exp(x/(1 + 0.2*x))
+    >>> lams = []
+    >>> sol = track_curve(rho, 0.0, args=(0.8,), callback=lambda r: lams.append(r.lam))
+    >>> sol.success
+    True
+    >>> bool(np.min(np.diff(lams)) < 0)
+    True
+    """
+    return _solve(
+        Kind.CURVE,
+        rho,
         x0,
         args,
         jac,
