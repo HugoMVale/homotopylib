@@ -1,0 +1,231 @@
+# homotopylib: design
+
+Status: **draft, awaiting review**. Progress is tracked in [PLAN.md](../PLAN.md).
+Decisions that need your answer are marked **[Q1]** to **[Q5]** and collected in
+[section 9](#9-questions-for-review).
+
+## 1. Scope
+
+A pure-Python implementation, on NumPy and SciPy only, of two solvers of
+[hompack](https://github.com/HugoMVale/hompack):
+
+| Solver | Jacobian | Corrector |
+|:--|:--|:--|
+| `qf` | dense | quasi-Newton: QR factorization kept current with Broyden updates |
+| `qs` | sparse | Newton: a new Jacobian and sparse LU at every iteration |
+
+Despite its name, `qs` is not quasi-Newton. Both solvers share the predictor, the step-size
+control and the search for the point at `lambda = 1`; they differ only in linear algebra and
+corrector.
+
+The reference is the current modern Fortran code, not HOMPACK90. All three problem types are
+covered: zeros, fixed points, and user-defined homotopies.
+
+**Not in the first version:** the normal-flow and ODE methods, `restart`, complex unknowns,
+and the iterative linear solver of `qs` (GMRES with ILU(0)) **[Q4]**.
+
+## 2. Feasibility results
+
+Before writing this document, a throwaway prototype (not in this repo) was compared with the
+`hompack` 0.3.0 wheel, on 2 cores with Python 3.13, NumPy 2.5.5 and SciPy 1.18.1.
+
+**Same path.** On 12 problems with analytical Jacobians, the number of steps and of Jacobian
+evaluations were identical, and the solutions agreed to about 1e-14. They include Brown,
+Watson, the fold problem with two turning points (520 steps, 1049 Jacobians) and Bratu in 2D
+and 3D. Step-for-step agreement is therefore a realistic acceptance test, not just agreement
+of the solutions.
+
+**Speed.** Time per solve, in ms:
+
+| Problem | n | Prototype | hompack 0.3.0 |
+|:--|--:|--:|--:|
+| Brown, dense | 5 | 2.3 | 1.0 |
+| Watson, dense, 273 steps | 10 | 82 | 28 |
+| tanh network, dense | 200 | 30 | 61 |
+| tanh network, dense | 800 | 1000 | 5500 |
+| Fold, sparse, 520 steps | 100 | 640 to 1210 | 210 to 310 |
+| Bratu 2D, sparse | 22500 | 6560 | 6660 |
+| Bratu 3D, sparse | 8000 | 14500 | 20900 |
+
+- For small `n`, interpreter overhead costs a factor of 2 to 4. User functions written in
+  Python are included in both columns.
+- For large dense `n`, Python is faster. The wheel does not link to an external BLAS, so this
+  mostly compares BLAS libraries, not implementations.
+- Large timings are single runs on a shared machine. Read them as "comparable", not as
+  precise ratios.
+
+## 3. Public API
+
+```python
+root(fun, x0, args=(), *, jac=None, jac_sparsity=None, rtol=1e-10, atol=1e-10,
+     maxiter=1000, callback=None, track_rtol=None, track_atol=None,
+     min_step=None, max_step=None, min_factor=0.1, max_factor=7.0) -> OptimizeResult
+
+fixed_point(fun, x0, args=(), *, ...same keywords...) -> OptimizeResult
+
+track_curve(rho, x0, args=(), *, ...same keywords...) -> OptimizeResult
+```
+
+- `root` solves `fun(x, *args) = 0`; `fixed_point` solves `fun(x, *args) = x`.
+- `track_curve` follows `rho(lam, x, *args) = 0` from `(0, x0)` to `lam = 1`. Its Jacobian
+  returns the pair `(drho_dlam, drho_dx)`, as in hompack-python.
+- Function names are open: **[Q2]**.
+
+### Differences from hompack-python
+
+| hompack-python | homotopylib | Reason |
+|:--|:--|:--|
+| `rho(a, lambda_, x)` with vector `a` | `rho(lam, x, *args)` | SciPy's `args`; only the ODE method needs to know `a` |
+| `options=QuasiNewtonOptions(...)` | flat keywords | as in `least_squares`; maps directly to `scipy.optimize.root(..., options={})` |
+| `hmin`, `hmax`, `bmin`, `bmax` | `min_step`, `max_step`, `min_factor`, `max_factor` | descriptive names |
+| `max_steps`, `Result.steps` | `maxiter`, `nit` | SciPy names |
+| `callback(step)` | `callback(intermediate_result)` | as in `minimize`; `StopIteration` stops the solve |
+| `method=`, `linear_solver=` | absent | only one choice of each; can be added later without breaking calls |
+| a sparse `jac` needs `jac_sparsity` | not needed | see section 5 |
+
+### Result
+
+`scipy.optimize.OptimizeResult` with `x`, `success`, `status`, `message`, `nit`, `nfev`,
+`njev`, `lam`, `arc_length`, and the `rtol` and `atol` in effect.
+
+- `status` is an `int`: 0 for success, negative for failures. Each failure of hompack keeps
+  its own code (step limit, lost curve, rank loss, corrector failure, non-finite value, ...).
+- `nfev` includes the evaluations made for finite differences, as in hompack.
+- Numerical failures are reported in the result. Invalid arguments raise. Exceptions raised by
+  user functions propagate unchanged.
+- If the tolerances are unattainable, they are raised, the solve goes on, and an
+  `OptimizeWarning` is issued. hompack-python does the same with its own warning class.
+
+## 4. Jacobians
+
+| `jac` | Meaning |
+|:--|:--|
+| `None` or `'2-point'` | forward differences, with the same steps as hompack |
+| `'3-point'` | central differences: more accurate, twice the cost |
+| `'cs'` | complex step: near machine precision, for analytic functions that accept complex input |
+| callable | user function, returning a dense or sparse matrix |
+| `'jax'`, `'autograd'` | automatic differentiation (below) |
+
+The solver core only ever sees "evaluate the Jacobian at this point". Differentiation lives in
+separate modules, so the core never depends on an AD library.
+
+### Automatic differentiation
+
+NumPy and SciPy cannot differentiate a function themselves, so AD needs a library that the
+*user's function* is written for. Proposal **[Q1]**:
+
+1. **Any AD tool works through a callable**, with nothing to install or configure here:
+   `root(f, x0, jac=jax.jacfwd(f))`. Tested in the prototype with JAX and autograd,
+   on the Watson problem only: same steps as with the analytical Jacobian.
+2. **`jac='jax'` and `jac='autograd'`** as a convenience. The library is imported only when
+   requested, and is never a required dependency. This adds what a user would otherwise have
+   to write: compilation, joint derivatives in `(lam, x)` for `track_curve`, and compressed
+   sparse Jacobians.
+3. **No silent guessing.** AD is used only when asked for. If the function does not support it
+   (JAX rejects plain NumPy code), the error says so. Falling back to finite differences
+   unannounced would hide a loss of accuracy.
+
+**Precision.** JAX uses 32-bit floats by default. In the prototype this did *not* fail: the
+solve reported success at `rtol=1e-10` with only about 7 correct digits. `jac='jax'` will
+therefore raise an error if 64-bit mode is off, and any function returning `float32` will
+trigger a warning. The user's global JAX settings are never changed.
+
+### Sparse derivatives
+
+With `jac_sparsity`, columns that share no row are grouped, and each group costs one function
+evaluation (finite differences) or one directional derivative (JAX). On a 2D grid with 10,000
+unknowns, 5 directional derivatives gave the exact Jacobian in the prototype.
+
+SciPy has these tools in `scipy.optimize._numdiff`, but that module is private and can change
+without notice. A small module of our own is used instead, to be replaced by SciPy's if the
+code is integrated there.
+
+## 5. Linear algebra
+
+### Dense
+
+- `scipy.linalg.qr` for new factorizations.
+- `scipy.linalg.qr_update` for Broyden updates and for replacing the last row, instead of
+  porting the Givens rotations. It took 58 µs instead of 1141 µs for a new factorization at
+  `n = 201`. Below about `n = 50` it brings little, but costs only a few microseconds.
+- After 500 chained updates the relative error was 6e-15, so no periodic refactorization is
+  needed beyond the one that the algorithm already does at every step.
+
+### Sparse
+
+- `scipy.sparse.linalg.splu` (SuperLU) replaces the LU and ordering code of hompack, about
+  1100 lines of Fortran.
+- The system is the Jacobian with one dense row and one dense column added, as in hompack.
+  Letting SuperLU order this matrix anew each time was up to 3.5 times slower than hompack.
+  **Computing the ordering once, for the Jacobian without the added row and column, and
+  reusing it** removed the difference on large 2D problems.
+- The cached ordering affects only speed, never correctness: any permutation is valid. It is
+  recomputed if the sparsity pattern changes. This is why a `jac` that returns sparse matrices
+  does not need `jac_sparsity`.
+- Diagonal pivots are preferred, to limit fill-in. The backward error of each solution is
+  checked, and the matrix is factorized again with full partial pivoting if it is too large.
+
+**Rank loss.** SuperLU raised no error for a matrix singular to working precision (condition
+estimate 1e17), so its exception alone is not enough. The size of the pivots will serve as a
+cheap warning sign, confirmed by a condition estimate only when needed, because that estimate
+costs about as much as a factorization in 2D.
+
+## 6. Code structure
+
+```
+src/homotopylib/
+    __init__.py       public names
+    _solve.py         root, fixed_point, track_curve: validation and docstrings
+    _tracker.py       predictor, step-size control, main loop, search for lambda = 1
+    _homotopy.py      builds the map and its Jacobian for the three problem types; counters
+    _dense.py         QR backend and quasi-Newton corrector (qf)
+    _sparse.py        LU backend and Newton corrector (qs)
+    _numdiff.py       finite differences, complex step, column grouping
+    _autodiff.py      optional JAX and autograd adapters
+    _result.py        status codes and messages
+tests/                pytest suite, with reference data generated by hompack
+benchmarks/           comparison with hompack; not part of the test suite
+```
+
+The tracker talks to the backends through a small typed `Protocol` with four operations:
+tangent at a point, correction of a prediction, one corrector step, and preparation of the
+final search. This mirrors the deferred procedures of `augmented_state` in Fortran. State lives
+in local objects, so concurrent and nested solves are safe.
+
+Root finding inside the final search uses `scipy.optimize.brentq` instead of porting
+`root_finder`; the prototype gave the same steps with it.
+
+## 7. Tooling
+
+Same conventions as hompack-python where they apply:
+
+- Python 3.12 or newer; `uv`; `src/` layout; pure-Python wheel.
+- Ruff for linting and formatting, line length 90, NumPy docstring rules.
+- Pyrefly on `src` and `tests`, with `scipy-stubs` as a development dependency if needed.
+- pytest with doctests. CI on the oldest and newest supported Python, with the lowest and
+  highest versions of the dependencies.
+- MkDocs documentation.
+
+## 8. Testing and SciPy readiness
+
+1. **Parity.** Steps, evaluation counts, arc length and solution compared with hompack, on the
+   problems of its Fortran test suite. Reference values are stored in the repo, with the script
+   that generates them, so the tests need no Fortran.
+2. **Failures.** Every status code reached by at least one test.
+3. **Contract.** Argument validation, exceptions, callbacks, copies of arrays, threads, nested
+   solves.
+4. **Jacobians.** Every `jac` option gives the same solution, with exact evaluation counts.
+
+For SciPy: private modules with a leading underscore, no dependency beyond NumPy and SciPy, and
+flat options, so that `scipy.optimize.root(method='...')` could call the solver with a thin
+wrapper. SciPy is BSD-licensed, which affects the choice of licence **[Q3]**.
+
+## 9. Questions for review
+
+| | Question | Proposal |
+|:--|:--|:--|
+| **Q1** | Is AD through a callable, plus opt-in `'jax'` and `'autograd'`, what you had in mind? Other libraries, such as PyTorch? | As in section 4, no others at first |
+| **Q2** | Function names: `root`, `fixed_point`, `track_curve` (SciPy) or `find_zero`, `find_fixed_point`, `track_curve` (hompack-python)? | The SciPy names |
+| **Q3** | Licence: BSD-3-Clause, the same as SciPy, or MIT, the same as hompack? | BSD-3-Clause |
+| **Q4** | Can the GMRES option of `qs` wait? Your README reports 0.3 s instead of 12 s with it, for a 3D problem with 8000 unknowns, so it matters for 3D. | Wait until after 0.1 |
+| **Q5** | Is a factor of 2 to 4 below Fortran acceptable for small, cheap problems? Going faster would need compiled code. | Yes, stay pure Python |
