@@ -1,0 +1,211 @@
+"""Tests of the approximation of dense Jacobians."""
+
+import json
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import pytest
+from numpy.testing import assert_allclose, assert_array_equal
+from problems import PROBLEMS, brown_f, brown_jac
+
+import homotopylib
+from homotopylib import root, track_curve
+from homotopylib._numdiff import METHODS, approximate_jacobian
+from homotopylib._numerics import EPS
+
+REFERENCE = json.loads((Path(__file__).parent / "reference" / "hompack.json").read_text())
+DENSE = [problem for problem in PROBLEMS.values() if problem.sparsity is None]
+
+ACCURACY = {"2-point": 1e-6, "3-point": 1e-8, "cs": 1e-14}
+"""Relative accuracy that can be expected from each method."""
+
+EVALUATIONS = {"2-point": 1, "3-point": 2, "cs": 1}
+"""Number of evaluations per variable."""
+
+
+def roundoff(problem) -> float:
+    """Relative difference in the number of steps that roundoff can explain.
+
+    The curve of `watson_10` is long and winding. With finite differences, hompack
+    itself takes 273 or 275 steps if the starting point changes by 1e-16, and its arc
+    length changes by 1e-4. The numbers are exact for the other problems, and for all of
+    them with the analytical Jacobian.
+    """
+    return 0.01 if problem.name == "watson_10" else 0.0
+
+
+def solve(problem, jac):
+    """Solve a test problem."""
+    solver = (
+        track_curve if problem.kind == "curve" else getattr(homotopylib, problem.kind)
+    )
+    return solver(problem.fun, problem.x0, jac=jac, **problem.tolerances)
+
+
+@pytest.mark.parametrize("problem", DENSE, ids=lambda problem: problem.name)
+def test_same_path_as_hompack(problem):
+    """With forward differences, the evaluations are those of the Fortran library."""
+    reference = REFERENCE["problems"][problem.name]["2-point"]
+    result = solve(problem, None)
+    assert result.success
+    assert result.njev == 0
+    assert_allclose(result.nit, reference["nit"], rtol=roundoff(problem))
+    assert_allclose(result.nfev, reference["nfev"], rtol=2 * roundoff(problem))
+    arc_rtol = 1e-3 if roundoff(problem) else 1e-6
+    assert_allclose(result.arc_length, reference["arc_length"], rtol=arc_rtol)
+    assert_allclose(result.x, reference["x"], rtol=1e-8)
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("problem", DENSE, ids=lambda problem: problem.name)
+def test_same_steps_as_analytical(problem, method):
+    """Every approximation takes the steps of the analytical Jacobian."""
+    expected = solve(problem, problem.jac)
+    result = solve(problem, method)
+    assert result.success
+    assert_allclose(result.nit, expected.nit, rtol=roundoff(problem))
+    assert_allclose(result.x, expected.x, rtol=1e-8)
+    if method == "cs" and roundoff(problem) == 0:
+        variables = problem.x0.size + (problem.kind == "curve")
+        assert result.nfev == expected.nfev + variables * expected.njev
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_accuracy(method):
+    """The error of each method is the expected one, and the point is not modified."""
+
+    def fun(x):
+        a, b, c = x
+        return np.array([a**2 * c, np.exp(b) - c, np.sin(a) * b, c])
+
+    x = np.array([0.7, -1.3, 10.0])
+    expected = [
+        [2 * x[0] * x[2], 0.0, x[0] ** 2],
+        [0.0, np.exp(x[1]), -1.0],
+        [np.cos(x[0]) * x[1], np.sin(x[0]), 0.0],
+        [0.0, 0.0, 1.0],
+    ]
+    kept = x.copy()
+    jac = approximate_jacobian(fun, x, fun(x), method)
+    assert_allclose(jac, expected, rtol=ACCURACY[method], atol=ACCURACY[method])
+    assert_array_equal(x, kept)
+
+
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("lam", [0.0, 1e-7, 0.5, 1 - 1e-7, 1.0, 1.05])
+def test_homotopy_parameter_stays_in_the_interval(method, lam):
+    """The map is not evaluated outside the interval, or farther from it."""
+    lams = []
+
+    def fun(y):
+        lams.append(y[0].real)
+        return np.array([np.exp(2 * y[0]) * y[1]])
+
+    y = np.array([lam, 3.0])
+    f0 = fun(y)
+    lams.clear()
+    jac = approximate_jacobian(fun, y, f0, method, unit_interval=True)
+    expected = np.exp(2 * lam) * np.array([[6.0, 1.0]])
+    assert_allclose(jac, expected, rtol=10 * ACCURACY[method])
+    assert min(lams) >= 0
+    assert max(lams) <= max(lam, 1.0)
+    assert len(lams) == 2 * EVALUATIONS[method]
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_reused_arrays(method):
+    """Functions can keep or modify `x`, and reuse the array that they return."""
+    out: dict[type, Any] = {float: np.empty(5), complex: np.empty(5, dtype=complex)}
+
+    def fun(x):
+        value = out[complex if np.iscomplexobj(x) else float]
+        value[:] = brown_f(x)
+        x[:] = np.nan
+        return value
+
+    expected = root(brown_f, np.zeros(5), jac=method)
+    result = root(fun, np.zeros(5), jac=method)
+    assert_array_equal(result.x, expected.x)
+    assert result.nfev == expected.nfev
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_evaluation_counts(method):
+    """`nfev` is the number of calls, and `njev` is zero."""
+    calls = []
+
+    def fun(x):
+        calls.append(1)
+        return brown_f(x)
+
+    result = root(fun, np.zeros(5), jac=method)
+    assert (result.nfev, result.njev) == (len(calls), 0)
+
+
+def test_default_method():
+    """Forward differences are used by default."""
+    default = root(brown_f, np.zeros(5))
+    result = root(brown_f, np.zeros(5), jac="2-point")
+    assert_array_equal(default.x, result.x)
+    assert default.nfev == result.nfev
+
+
+@pytest.mark.parametrize("fun", [lambda x: x.real, np.abs, lambda x: 1.0])
+def test_complex_step_needs_complex_values(fun):
+    """A function that discards the imaginary part is rejected, instead of misused."""
+    with pytest.raises(TypeError, match="complex"):
+        root(fun, 0.5, jac="cs")
+
+
+def test_complex_step_checks_the_shape():
+    """The shape of complex values is checked too."""
+    with pytest.raises(ValueError, match="shape"):
+        root(lambda x: x if x.dtype == float else np.append(x, x), 0.5, jac="cs")
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_nonfinite_differences(method):
+    """The solve ends if the function is not finite next to the starting point."""
+
+    def fun(x):
+        return x + 1.0 if x == 0.0 else x * np.nan
+
+    result = root(fun, 0.0, jac=method)
+    assert (result.status, result.nit) == (-5, 0)
+
+
+@pytest.mark.parametrize("method", METHODS)
+def test_exceptions_are_propagated(method):
+    """Exceptions raised during the approximation are not changed."""
+    calls = []
+
+    def fun(x):
+        calls.append(1)
+        if len(calls) == 2:
+            raise ValueError("mine")
+        return x - 1.0
+
+    with pytest.raises(ValueError, match="mine"):
+        root(fun, 0.0, jac=method)
+    assert len(calls) == 2
+
+
+def test_representable_step():
+    """The steps of the variables are exact."""
+    points = []
+
+    def fun(x):
+        points.append(x.copy())
+        return x.copy()
+
+    x = np.array([np.pi, 1e5 / 3])
+    jac = approximate_jacobian(fun, x, x, "2-point")
+    assert_array_equal(jac, np.eye(2))
+    assert_allclose(points[0][0] - x[0], np.sqrt(EPS) * np.pi, rtol=1e-6)
+
+
+def test_analytical_jacobian_is_used():
+    """A callable `jac` replaces the approximation."""
+    result = root(brown_f, np.zeros(5), jac=brown_jac)
+    assert result.njev > 0

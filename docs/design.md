@@ -103,7 +103,7 @@ track_curve(rho, x0, args=(), *, ...same keywords...) -> OptimizeResult
 |:--|:--|
 | `None` or `'2-point'` | forward differences, with the same steps as hompack |
 | `'3-point'` | central differences: more accurate, twice the cost |
-| `'cs'` | complex step: near machine precision, for analytic functions that accept complex input |
+| `'cs'` | complex step: near machine precision, for analytic functions that accept complex input; an error if they return real numbers |
 | callable | user function, returning a dense or sparse matrix |
 | `'jax'`, `'autograd'` | automatic differentiation (below) |
 

@@ -5,16 +5,24 @@ Globally convergent homotopy methods for nonlinear systems, in Python, with NumP
 A Python counterpart of the `qf` and `qs` solvers of the Fortran library
 [hompack](https://github.com/HugoMVale/hompack).
 
-**Under development.** Only dense problems with an analytical Jacobian can be solved so far:
+**Under development.** Only problems with a dense Jacobian can be solved so far:
 
 ```python
 import numpy as np
 
 from homotopylib import root
 
-sol = root(lambda x: x**3 - 8.0, x0=[0.0], jac=lambda x: np.diag(3 * x**2))
-print(sol.success, sol.x)  # True [2.]
+
+def fun(x):
+    return [x[0] + 0.5 * (x[0] - x[1]) ** 3 - 1.0, 0.5 * (x[1] - x[0]) ** 3 + x[1]]
+
+
+sol = root(fun, x0=[0.0, 0.0])
+print(sol.success, np.round(sol.x, 6))  # True [0.841164 0.158836]
 ```
+
+There are also `fixed_point`, and `track_curve` for homotopy maps of your own. The Jacobian
+is optional: without it, finite differences are used.
 
 See the [design](docs/design.md) and the
 [plan](PLAN.md).
