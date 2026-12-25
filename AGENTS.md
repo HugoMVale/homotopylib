@@ -36,4 +36,8 @@ uv run pre-commit install --hook-type pre-push
 - Do not use private modules of SciPy.
 - Follow the conventions of SciPy for names, arguments and results.
 - Public functions need full NumPy-style docstrings with examples; tests need a one-line docstring.
+- In docstrings, describe each parameter, attribute or field in an entry of its own, never several
+  in one (`rtol : float`, not `rtol, atol : float`).
 - All code has type hints, and must pass Pyrefly.
+- Type aliases are defined once, in `src/homotopylib/_typing.py`. Use `F64Array` instead of
+  `NDArray[np.float64]`.

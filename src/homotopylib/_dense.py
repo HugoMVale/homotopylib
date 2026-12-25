@@ -1,0 +1,152 @@
+"""Dense linear algebra and quasi-Newton corrector (the `qf` solver of hompack)."""
+
+import numpy as np
+from scipy.linalg import qr, qr_update
+from scipy.linalg.lapack import dtrtrs
+
+from homotopylib._homotopy import Homotopy
+from homotopylib._numerics import EPS, iteration_limit, norm
+from homotopylib._result import SolveFailure, Status
+from homotopylib._typing import F64Array
+
+_NOISE = 100 * EPS
+"""Relative size below which a Broyden correction is considered to be roundoff."""
+
+
+class DenseCorrector:
+    """Quasi-Newton corrector with a QR factorization.
+
+    The factorized matrix is the Jacobian of the homotopy map with one more row, a tangent
+    vector `yp`. The row stands for the equation `yp @ dy = 0`, which keeps the iterates
+    in a hyperplane. It is multiplied by the size of the Jacobian, so that the detection
+    of rank loss does not depend on the scale of the map.
+
+    Parameters
+    ----------
+    homotopy : Homotopy
+        Homotopy map.
+    """
+
+    def __init__(self, homotopy: Homotopy) -> None:
+        n = homotopy.n
+        self._homotopy = homotopy
+        self._n = n
+        self._q = np.empty((n + 1, n + 1))
+        self._r = np.empty((n + 1, n + 1))
+        self._row_scale = 1.0
+        # Map where the Jacobian was last evaluated
+        self._rho = np.empty(n)
+        # Last point of the quasi-Newton iteration, and the augmented map there
+        self._z = np.empty(n + 1)
+        self._f = np.empty(n + 1)
+        self._last = np.zeros(n + 1)
+        self._last[n] = 1.0
+
+    def tangent(self, y: F64Array, previous: F64Array) -> F64Array:
+        """Compute the unit tangent at `y`, at an acute angle with `previous`."""
+        self._factorize(y, previous)
+        # The solution is in the kernel of the Jacobian
+        yp = self._solve(self._last)
+        yp /= norm(yp)
+        # Replace the last row, `previous`, by `yp`
+        self._update(self._last.copy(), self._row_scale * (yp - previous))
+        return yp
+
+    def correct_prediction(
+        self,
+        y: F64Array,
+        yp: F64Array,
+        z: F64Array,
+        rtol: float,
+        atol: float,
+        rebuild: bool,
+    ) -> F64Array | None:
+        """Return the predicted point `z` to the curve, or None if it does not converge.
+
+        `y` is the current point, where the last Jacobian was evaluated and `yp` is the
+        tangent. If `rebuild`, a new Jacobian at `z` is used instead of that one.
+        """
+        if rebuild:
+            self._factorize(z, yp)
+            self._restart_at(z, yp)
+        else:
+            self._restart_at(y, yp)
+        try:
+            if rebuild:
+                z = z + self._step()
+            for _ in range(iteration_limit(rtol, atol)):
+                dz = self.correct(z, yp)
+                z = z + dz
+                if norm(dz) <= rtol * norm(z) + atol:
+                    return z
+        except SolveFailure as failure:
+            # An approximate Jacobian that became singular is not a loss of rank
+            if failure.status is not Status.RANK_LOSS:
+                raise
+        return None
+
+    def begin_final_search(self, y: F64Array, yp: F64Array) -> None:
+        """Prepare `correct` for the search of the point at `lam = 1`, from `y`."""
+        self._restart_at(y, yp)
+
+    def correct(self, z: F64Array, yp: F64Array) -> F64Array:
+        """Update the Jacobian with the map at `z`, and compute the step from there."""
+        f = self._augmented(self._homotopy.value(z), z, yp)
+        step = z - self._z
+        length = norm(step)
+        if length > 0:
+            with np.errstate(all="ignore"):
+                w = f - self._f - self._q @ (self._r @ step)
+                w[np.abs(w) <= _NOISE * (np.abs(f) + np.abs(self._f))] = 0.0
+                if w.any():
+                    # Dividing both factors avoids the underflow of `length**2`
+                    self._update(w / length, step / length)
+        self._z = z
+        self._f = f
+        return self._step()
+
+    def _augmented(self, rho: F64Array, z: F64Array, yp: F64Array) -> F64Array:
+        f = np.empty(self._n + 1)
+        f[:-1] = rho
+        f[-1] = self._row_scale * (yp @ z)
+        return f
+
+    def _restart_at(self, z: F64Array, yp: F64Array) -> None:
+        """Start the iteration at `z`, where the Jacobian was last evaluated."""
+        self._z = z
+        self._f = self._augmented(self._rho, z, yp)
+
+    def _factorize(self, z: F64Array, last_row: F64Array) -> None:
+        """Evaluate and factorize the augmented Jacobian at `z`."""
+        n = self._n
+        rho, drho_dlam, jac, scale, shift = self._homotopy.linearize(z)
+        matrix = np.empty((n + 1, n + 1), order="F")
+        matrix[:n, 0] = drho_dlam
+        np.multiply(jac, scale, out=matrix[:n, 1:])
+        # Elements (i, i + 1)
+        matrix.ravel(order="F")[n + 1 :: n + 2] += shift
+        self._row_scale = float(np.abs(matrix[:n]).max()) or 1.0
+        matrix[n] = self._row_scale * last_row
+        self._rho = rho
+        self._q, self._r = qr(matrix, overwrite_a=True, check_finite=False)
+        diagonal = np.abs(self._r.diagonal())
+        if diagonal.min() <= diagonal.max() * EPS:
+            raise SolveFailure(Status.RANK_LOSS)
+
+    def _update(self, u: F64Array, v: F64Array) -> None:
+        """Add the matrix `outer(u, v)`. The arguments are overwritten."""
+        self._q, self._r = qr_update(
+            self._q, self._r, u, v, overwrite_qruv=True, check_finite=False
+        )
+
+    def _step(self) -> F64Array:
+        """Compute the step that cancels the map, in the hyperplane."""
+        rhs = -self._f
+        rhs[-1] = 0.0
+        return self._solve(rhs)
+
+    def _solve(self, b: F64Array) -> F64Array:
+        x, info = dtrtrs(self._r, b @ self._q)
+        if info != 0 or not np.isfinite(x).all():
+            raise SolveFailure(Status.RANK_LOSS)
+        return x
