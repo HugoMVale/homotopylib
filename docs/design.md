@@ -1,6 +1,6 @@
 # homotopylib: design
 
-Status: **draft, awaiting review**. Progress is tracked in [PLAN.md](../PLAN.md).
+Status: **approved**; kept up to date with the implementation. Progress is tracked in [PLAN.md](../PLAN.md).
 The questions marked **[Q1]** to **[Q5]** have been answered; see
 [section 9](#9-answered-questions).
 
@@ -21,8 +21,7 @@ corrector.
 The reference is the current modern Fortran code, not HOMPACK90. All three problem types are
 covered: zeros, fixed points, and user-defined homotopies.
 
-**Not in the first version:** the normal-flow and ODE methods, `restart`, complex unknowns,
-and the iterative linear solver of `qs` (GMRES with ILU(0)) **[Q4]**.
+**Out of scope:** the normal-flow and ODE methods, `restart`, and complex unknowns.
 
 ## 2. Feasibility results
 
@@ -80,7 +79,7 @@ track_curve(rho, x0, args=(), *, ...same keywords...) -> OptimizeResult
 | `hmin`, `hmax`, `bmin`, `bmax` | `min_step`, `max_step`, `min_factor`, `max_factor` | descriptive names |
 | `max_steps`, `Result.steps` | `maxiter`, `nit` | SciPy names |
 | `callback(step)` | `callback(intermediate_result)` | as in `minimize`; `StopIteration` stops the solve |
-| `method=`, `linear_solver=` | absent | only one choice of each; can be added later without breaking calls |
+| `method=` | absent | there is only one method |
 | a sparse `jac` needs `jac_sparsity` | not needed | see section 5 |
 
 ### Result
@@ -173,6 +172,43 @@ without any structure: a very large solution reveals a matrix that is singular t
 precision. This costs a few percent of a factorization, much less than a formal condition
 estimate, and does not depend on the scale of the equations or of the unknowns.
 
+### Iterative
+
+The cost of a sparse LU factorization grows fast in three dimensions. As in hompack,
+`linear_solver='iterative'` will select GMRES with an incomplete factorization, for problems whose
+factors take too much time or memory.
+
+**Preconditioner.** hompack uses ILU(0), which SciPy does not have, and which would be slow in pure
+Python. SciPy's `spilu` drops small elements instead of following a fixed pattern. Applied to the
+same ordered matrix as the direct solver, it needs few iterations.
+
+A throwaway prototype gave these times for complete solves, in seconds (single runs, 2 cores; the
+prototype column is the best of three settings of `spilu`):
+
+| Problem | n | Direct | Prototype | hompack, iterative |
+|:--|--:|--:|--:|--:|
+| Bratu 3D | 8,000 | 17.9 | 1.2 | 0.27 |
+| Bratu 3D, non-symmetric | 8,000 | 5.8 | 1.2 | 0.30 |
+| Bratu 3D | 27,000 | not run | 9.7 | 2.2 |
+| Bratu 2D | 22,500 | 9.2 | 5.5 | 9.0 |
+| Fold, 520 steps | 100 | 0.64 | 0.76 | 0.22 |
+
+- On the 8,000 unknowns and on the small problems, the best setting took the same steps and Jacobian
+  evaluations as the direct solver, and gave the same solution.
+- The best setting differs: little fill-in in three dimensions, more in two. Since the direct solver
+  remains the right choice in two, the setting will be chosen for three.
+- hompack is about 4 times faster in three dimensions. Reusing the preconditioner may reduce the
+  difference.
+- The direct solver stays the default. The iterative one can fail, and may not detect a loss of rank;
+  both are also true in hompack.
+
+`scipy.sparse.linalg.gmres` is used as it is. It does not detect stagnation, unlike the one of
+hompack, so a limit of iterations plays that role: a few times what the last point of the curve
+needed. If it is exceeded, the step size is reduced.
+
+There will be no parameters for the preconditioner in the first version, to keep the freedom to
+improve it.
+
 ## 6. Code structure
 
 ```
@@ -182,7 +218,7 @@ src/homotopylib/
     _tracker.py       predictor, step-size control, main loop, search for lambda = 1
     _homotopy.py      builds the map and its Jacobian for the three problem types; counters
     _dense.py         QR backend and quasi-Newton corrector (qf)
-    _sparse.py        LU backend and Newton corrector (qs)
+    _sparse.py        LU and GMRES backends, and Newton corrector (qs)
     _numdiff.py       finite differences, complex step, column grouping
     _autodiff.py      optional JAX and autograd adapters
     _numerics.py      norm, interpolation and other small helpers
@@ -235,5 +271,5 @@ Answered by Hugo on 2026-12-25.
 | **Q1** | Form of AD support | Any AD tool through a callable, plus opt-in `'jax'` and `'autograd'` |
 | **Q2** | Function names | `root`, `fixed_point`, `track_curve` |
 | **Q3** | Licence | MIT, the same as hompack |
-| **Q4** | GMRES option of `qs` | After 0.1 |
+| **Q4** | GMRES option of `qs` | First after 0.1; later the same day, before 0.1 (section 5) |
 | **Q5** | Factor of 2 to 4 below Fortran for small, cheap problems | Accepted; stay pure Python |
