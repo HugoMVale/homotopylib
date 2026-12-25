@@ -3,7 +3,7 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** the design is approved, and M1 is in review.
+**Current state:** M2 is in review.
 
 ## How it works
 
@@ -16,8 +16,8 @@ This file is the single place where progress is tracked. The design is in
 | Milestone | Depends on | Status |
 |:--|:--|:--|
 | M0 Design and plan | | done |
-| M1 Project setup | M0 | in review |
-| M2 Dense solver (`qf`) | M1 | not started |
+| M1 Project setup | M0 | done |
+| M2 Dense solver (`qf`) | M1 | in review |
 | M3 Finite differences and curve tracking | M2 | not started |
 | M4 Sparse solver (`qs`) | M3 | not started |
 | M5 Automatic differentiation | M4 | not started |
@@ -42,12 +42,12 @@ This file is the single place where progress is tracked. The design is in
 
 ## M2 Dense solver (`qf`)
 
-- [ ] Homotopy map and Jacobian for zeros and fixed points, with evaluation counters
-- [ ] Dense backend: factorization, tangent, Broyden update, corrector
-- [ ] Tracker: predictor, step-size control, main loop
-- [ ] Search for the point at `lambda = 1`
-- [ ] `root` and `fixed_point` with a callable `jac`; result, status codes, callback
-- [ ] Handling of unattainable tolerances
+- [x] Homotopy map and Jacobian for zeros and fixed points, with evaluation counters
+- [x] Dense backend: factorization, tangent, Broyden update, corrector
+- [x] Tracker: predictor, step-size control, main loop
+- [x] Search for the point at `lambda = 1`
+- [x] `root` and `fixed_point` with a callable `jac`; result, status codes, callback
+- [x] Handling of unattainable tolerances
 
 **Done when** steps, `nfev`, `njev` and arc length match hompack on the Brown and Watson
 problems, and the rank-loss, lost-curve and corrector-failure statuses are each tested.
@@ -56,8 +56,9 @@ problems, and the rank-loss, lost-curve and corrector-failure statuses are each 
 
 - [ ] Dense `'2-point'`, `'3-point'` and `'cs'`
 - [ ] `track_curve`, with the step in `lambda` reversed near 1
-- [ ] Non-finite values: step reduction, and status if unavoidable
-- [ ] Validation, exceptions, array copies, threads, nested solves
+- [x] Non-finite values: step reduction, and status if unavoidable (done in M2)
+- [ ] Validation, exceptions, array copies, threads, nested solves (done in M2 for `root` and
+  `fixed_point`)
 
 **Done when** solves without `jac` match the evaluation counts of hompack for all three problem
 types, and every dense status code is tested.
@@ -113,3 +114,5 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | MIT licence | Q3: same as hompack |
 | 2026-12-25 | GMRES after 0.1 | Q4 |
 | 2026-12-25 | Pure Python, slower than Fortran for small problems | Q5 |
+| 2026-12-25 | Unattainable tolerances are increased within the solve, without a restart | There is no `restart`; hompack-python hides it too |
+| 2026-12-25 | A step size below the smallest meaningful one is raised without relaxing `rtol` and `atol` | Departs from hompack, which also relaxes them although they are not the cause |
