@@ -71,8 +71,10 @@ class Homotopy:
 
     Attributes
     ----------
-    nfev, njev : int
-        Number of calls of `fun` and `jac`, also if they fail.
+    nfev : int
+        Number of calls of `fun`, also if they fail.
+    njev : int
+        Number of calls of `jac`, also if they fail.
     """
 
     def __init__(

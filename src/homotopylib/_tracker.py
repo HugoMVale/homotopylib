@@ -90,8 +90,10 @@ class Tracker:
         Length of the curve up to `y`.
     nit : int
         Number of steps taken.
-    rtol, atol : float
-        Tolerances of the solution, after any increase.
+    rtol : float
+        Relative tolerance of the solution, after any increase.
+    atol : float
+        Absolute tolerance of the solution, after any increase.
     """
 
     def __init__(

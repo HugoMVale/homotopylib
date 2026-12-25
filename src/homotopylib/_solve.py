@@ -195,8 +195,10 @@ def root(
         Jacobian ``jac(x, *args)`` of `fun`, an array of shape (n, n) whose element (i, j)
         is the derivative of ``fun(x)[i]`` with respect to ``x[j]``. It is required in
         this version.
-    rtol, atol : float, optional
-        Relative and absolute tolerances of the solution. The defaults are 1e-10.
+    rtol : float, optional
+        Relative tolerance of the solution. The default is 1e-10.
+    atol : float, optional
+        Absolute tolerance of the solution. The default is 1e-10.
     maxiter : int, optional
         Maximum number of steps along the curve. The default is 1000.
     callback : callable, optional
@@ -204,16 +206,24 @@ def root(
         curve. `intermediate_result` is an `~scipy.optimize.OptimizeResult` with fields
         ``x``, ``lam``, ``arc_length``, ``nit``, ``nfev`` and ``njev``. The solve stops if
         it raises ``StopIteration``.
-    track_rtol, track_atol : float, optional
-        Relative and absolute tolerances of the points along the curve. The defaults are
-        ``0.5*sqrt(rtol)`` and ``0.5*sqrt(atol)``. Smaller values make it less likely that
-        the solver jumps to another curve.
-    min_step, max_step : float, optional
-        Bounds on the length of a step. The defaults are ``(sqrt(n + 1) + 4)*eps``, where
-        ``eps`` is the machine precision, and ``max(1, 0.1*sqrt(n))``.
-    min_factor, max_factor : float, optional
-        Bounds on the ratio between the lengths of consecutive steps. The defaults are 0.1
-        and 7.
+    track_rtol : float, optional
+        Relative tolerance of the points along the curve. The default is
+        ``0.5*sqrt(rtol)``. A smaller value makes it less likely that the solver jumps to
+        another curve.
+    track_atol : float, optional
+        Absolute tolerance of the points along the curve. The default is
+        ``0.5*sqrt(atol)``.
+    min_step : float, optional
+        Minimum length of a step. The default is ``(sqrt(n + 1) + 4)*eps``, where ``eps``
+        is the machine precision.
+    max_step : float, optional
+        Maximum length of a step. The default is ``max(1, 0.1*sqrt(n))``.
+    min_factor : float, optional
+        Minimum ratio between the lengths of consecutive steps, at most 1. The default is
+        0.1. It does not limit the reduction of a step that failed.
+    max_factor : float, optional
+        Maximum ratio between the lengths of consecutive steps, at least 1. The default is
+        7.
 
     Returns
     -------
@@ -242,10 +252,14 @@ def root(
             Length of the curve followed, in the space of ``(lam, x)``.
         nit : int
             Number of steps along the curve.
-        nfev, njev : int
-            Number of evaluations of `fun` and `jac`.
-        rtol, atol : float
-            Tolerances in effect at the end of the solve.
+        nfev : int
+            Number of evaluations of `fun`.
+        njev : int
+            Number of evaluations of `jac`.
+        rtol : float
+            Relative tolerance in effect at the end of the solve.
+        atol : float
+            Absolute tolerance in effect at the end of the solve.
 
     Warns
     -----
@@ -355,18 +369,26 @@ def fixed_point(
     jac : callable
         Jacobian ``jac(x, *args)`` of `fun`, of shape (n, n). It is required in this
         version.
-    rtol, atol : float, optional
-        Relative and absolute tolerances of the solution. The defaults are 1e-10.
+    rtol : float, optional
+        Relative tolerance of the solution. The default is 1e-10.
+    atol : float, optional
+        Absolute tolerance of the solution. The default is 1e-10.
     maxiter : int, optional
         Maximum number of steps along the curve. The default is 1000.
     callback : callable, optional
         Function called after every step along the curve; see `root`.
-    track_rtol, track_atol : float, optional
-        Relative and absolute tolerances of the points along the curve; see `root`.
-    min_step, max_step : float, optional
-        Bounds on the length of a step; see `root`.
-    min_factor, max_factor : float, optional
-        Bounds on the ratio between the lengths of consecutive steps; see `root`.
+    track_rtol : float, optional
+        Relative tolerance of the points along the curve; see `root`.
+    track_atol : float, optional
+        Absolute tolerance of the points along the curve; see `root`.
+    min_step : float, optional
+        Minimum length of a step; see `root`.
+    max_step : float, optional
+        Maximum length of a step; see `root`.
+    min_factor : float, optional
+        Minimum ratio between the lengths of consecutive steps; see `root`.
+    max_factor : float, optional
+        Maximum ratio between the lengths of consecutive steps; see `root`.
 
     Returns
     -------
