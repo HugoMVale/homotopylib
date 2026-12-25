@@ -13,6 +13,7 @@ from homotopylib._numdiff import (
     approximate_jacobian,
     approximate_sparse_jacobian,
 )
+from homotopylib._numerics import is_finite
 from homotopylib._result import SolveFailure, Status
 from homotopylib._typing import DifferenceMethod, F64Array
 
@@ -217,6 +218,8 @@ class Homotopy:
                 )
             return reshape(array, name, (self.n,)).astype(np.complex128)
         array = np.asarray(value)
+        if array.dtype == np.float64 and array.shape == self.x0.shape:
+            return array.copy()
         if array.dtype.kind == "f" and array.dtype.itemsize < 8:
             self.low_precision = True
         return as_float_array(array, name, (self.n,)).copy()
@@ -230,7 +233,9 @@ class Homotopy:
             else:
                 drho_dlam = value - x + self.x0
             rho = x - self.x0 + y[0] * drho_dlam
-        return _finite(rho), drho_dlam
+        if not is_finite(rho):
+            raise SolveFailure(Status.NONFINITE)
+        return rho, drho_dlam
 
     def _call_jacobian(self, y: F64Array) -> Any:
         """Evaluate the Jacobian function of the user."""

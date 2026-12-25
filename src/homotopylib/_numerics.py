@@ -15,6 +15,12 @@ def norm(v: F64Array) -> float:
     return float(dnrm2(v))
 
 
+def is_finite(v: F64Array) -> bool:
+    """Whether all the elements of a vector are finite; fast for short ones."""
+    # The norm is not finite if an element is not, or in the rare case that it overflows
+    return math.isfinite(dnrm2(v)) or bool(np.isfinite(v).all())
+
+
 def hermite[T: (float, F64Array)](
     y0: T, dy0: T, y1: T, dy1: T, width: float, s: float
 ) -> T:
