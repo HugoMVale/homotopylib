@@ -3,7 +3,7 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** M5 is in review.
+**Current state:** M5 is done. The plan of M6 is in review.
 
 ## How it works
 
@@ -20,8 +20,9 @@ This file is the single place where progress is tracked. The design is in
 | M2 Dense solver (`qf`) | M1 | done |
 | M3 Finite differences and curve tracking | M2 | done |
 | M4 Sparse solver (`qs`) | M3 | done |
-| M5 Automatic differentiation | M4 | in review |
-| M6 Performance, documentation, release 0.1 | M5 | not started |
+| M5 Automatic differentiation | M4 | done |
+| M6 Iterative linear solver | M5 | not started |
+| M7 Performance, documentation, release 0.1 | M6 | not started |
 
 ## M0 Design and plan
 
@@ -85,7 +86,24 @@ singular Jacobian is reported as rank loss.
 **Done when** AD takes the same steps as an analytical Jacobian on every parity problem that can
 be written for the library.
 
-## M6 Performance, documentation, release 0.1
+## M6 Iterative linear solver
+
+- [ ] `linear_solver='direct'` (default) or `'iterative'`, in the three public functions; an error
+  if the Jacobian is dense
+- [ ] GMRES, with an incomplete LU factorization as the preconditioner, on the ordered and scaled
+  augmented matrix
+- [ ] Choose the parameters of the preconditioner for problems in three dimensions, and try to reuse
+  it for several systems
+- [ ] Limit of iterations that depends on what the last point of the curve needed, as in hompack
+- [ ] Failures: a smaller step first, and then status -7, with a message that suggests `'direct'`
+- [ ] Reference data of hompack with its iterative solver
+- [ ] Guidance in the docstrings on when to use it
+
+**Done when** the solutions are those of the direct solver on every sparse problem, steps and `njev`
+are equal or close to those of hompack with its iterative solver, and Bratu 3D with 8,000 unknowns
+is at least 10 times faster than with the direct solver.
+
+## M7 Performance, documentation, release 0.1
 
 - [ ] Benchmarks against hompack; profile and reduce overhead for small `n`
 - [ ] User guide: choosing `jac`, sparse problems, AD, what to do when a solve fails
@@ -95,12 +113,6 @@ be written for the library.
 
 **Done when** the package is no slower than the prototype figures in the design, and the
 documentation builds without warnings. Publishing to PyPI is Hugo's decision.
-
-## Later
-
-- GMRES option of `qs` for large 3D problems
-- Normal-flow and ODE methods
-- `restart`
 
 ## Decision log
 
@@ -123,3 +135,5 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | Rank loss is detected with an additional solve, not from the pivots | It is what hompack does, and it is cheaper and more reliable |
 | 2026-12-25 | With `jac='jax'`, `fun` is compiled too, and again at every solve | Evaluating JAX functions without compiling them is slow; a cache could use outdated values of variables that `fun` reads |
 | 2026-12-25 | With `jac='autograd'`, a function that returns an array of Python objects is an error | autograd would silently return a Jacobian of zeros |
+| 2026-12-25 | The normal-flow and ODE methods, and `restart`, will not be implemented | Hugo: no need for them |
+| 2026-12-25 | GMRES is included before 0.1 (changes Q4) | Hugo; a prototype solved Bratu 3D 15 times faster than the direct solver |
