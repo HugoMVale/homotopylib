@@ -9,6 +9,7 @@ import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
 from problems import PROBLEMS, laplacian
+from scipy.sparse.linalg import gmres, spilu
 
 import homotopylib
 from homotopylib import fixed_point, root, track_curve
@@ -490,6 +491,99 @@ def test_invalid_linear_solver():
         root(fun, np.zeros(N), jac_sparsity=MATRIX, linear_solver=name)
     with pytest.raises(ValueError, match="requires a sparse Jacobian"):
         root(fun, np.zeros(N), linear_solver="iterative")
+
+
+@pytest.mark.parametrize(
+    ("linear_solver", "options", "error", "match"),
+    [
+        ("direct", {"drop_tol": 0.1}, ValueError, "has no options"),
+        ("iterative", {"tol": 0.1}, ValueError, r"Unknown options .*\['tol'\]"),
+        ("iterative", [("drop_tol", 0.1)], TypeError, "must be a dictionary"),
+        ("iterative", {"drop_tol": -0.1}, ValueError, "`drop_tol`"),
+        ("iterative", {"drop_tol": np.nan}, ValueError, "`drop_tol`"),
+        ("iterative", {"fill_factor": 0.5}, ValueError, "`fill_factor`"),
+        ("iterative", {"fill_factor": np.inf}, ValueError, "`fill_factor`"),
+        ("iterative", {"restart": 0}, ValueError, "`restart`"),
+        ("iterative", {"restart": 1.5}, TypeError, "integer"),
+    ],
+)
+def test_invalid_linear_solver_options(linear_solver, options, error, match):
+    """Options are checked before the functions of the user are called."""
+
+    def not_called(x):
+        raise AssertionError
+
+    with pytest.raises(error, match=match):
+        root(
+            not_called,
+            np.zeros(N),
+            jac=not_called,
+            linear_solver=linear_solver,
+            linear_solver_options=options,
+        )
+
+
+def test_linear_solver_options(monkeypatch):
+    """The options reach the functions of SciPy, and the solution is the same."""
+    used = []
+
+    def record(function, names):
+        def wrapper(*args, **kwargs):
+            used.append({name: kwargs[name] for name in names})
+            return function(*args, **kwargs)
+
+        return wrapper
+
+    module = "homotopylib._sparse"
+    monkeypatch.setattr(f"{module}.spilu", record(spilu, ["drop_tol", "fill_factor"]))
+    monkeypatch.setattr(f"{module}.gmres", record(gmres, ["restart"]))
+    options = {"drop_tol": 1e-3, "fill_factor": 5, "restart": 7}
+    result = root(
+        fun,
+        np.zeros(N),
+        jac=jac,
+        linear_solver="iterative",
+        linear_solver_options=options,
+    )
+    assert_allclose(result.x, root(fun, np.zeros(N), jac=jac).x, rtol=1e-8)
+    assert {"drop_tol": 1e-3, "fill_factor": 5} in used
+    assert {"restart": 7} in used
+
+
+@pytest.mark.parametrize("linear_solver", ["direct", "iterative"])
+def test_empty_linear_solver_options(linear_solver):
+    """No options, or an empty dictionary, give the defaults."""
+    results = [
+        root(
+            fun,
+            np.zeros(N),
+            jac=jac,
+            linear_solver=linear_solver,
+            linear_solver_options=options,
+        )
+        for options in (None, {})
+    ]
+    assert_array_equal(results[0].x, results[1].x)
+
+
+def test_curve_and_fixed_point_linear_solver_options():
+    """The other functions accept the options too."""
+    options = {"restart": 10}
+    curve = track_curve(
+        lambda lam, x: x**3 + MATRIX @ x - lam,
+        np.zeros(N),
+        jac_sparsity=MATRIX,
+        linear_solver="iterative",
+        linear_solver_options=options,
+    )
+    point = fixed_point(
+        lambda x: x - 0.1 * fun(x),
+        np.zeros(N),
+        jac_sparsity=MATRIX,
+        linear_solver="iterative",
+        linear_solver_options=options,
+    )
+    assert_allclose(curve.x, point.x, rtol=1e-8)
 
 
 def test_unsolvable_systems_reduce_the_step(monkeypatch):

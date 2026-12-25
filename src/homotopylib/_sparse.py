@@ -1,7 +1,8 @@
 """Sparse linear algebra and Newton corrector (the `qs` solver of hompack)."""
 
 import math
-from collections.abc import Callable
+import operator
+from collections.abc import Callable, Mapping
 from typing import Any, Protocol
 
 import numpy as np
@@ -337,23 +338,41 @@ class IterativeSolver:
     a few times this number, and the step size is reduced if they need more. The limit
     increases after each failure, so that it adapts to problems that always need many
     iterations.
+
+    Parameters
+    ----------
+    drop_tol : float, optional
+        Elements of the incomplete factors that are smaller than this, relative to those
+        of the matrix, are dropped. The default has enough fill-in for problems in three
+        dimensions, where more would take too much time.
+    fill_factor : float, optional
+        Largest ratio between the numbers of nonzeros of the factors and of the matrix.
+    restart : int, optional
+        Iterations of GMRES between restarts.
     """
 
     find_order = staticmethod(bandwidth_order)
-
-    # Enough fill-in for problems in three dimensions, where more would take too much time
-    DROP_TOL = 3e-2
-    FILL_FACTOR = 2.0
 
     TANGENT_TOL = 1e-8
     # Since the corrector iterates, more accurate steps would not change its result
     STEP_TOL = 1e-6
 
-    RESTART = 50
     MIN_LIMIT = 100
     MAX_LIMIT = 5000
 
-    def __init__(self) -> None:
+    def __init__(
+        self, *, drop_tol: float = 3e-2, fill_factor: float = 2.0, restart: int = 50
+    ) -> None:
+        self._drop_tol = float(drop_tol)
+        if not 0 <= self._drop_tol <= 1:
+            raise ValueError("The option `drop_tol` must be between 0 and 1.")
+        self._fill_factor = float(fill_factor)
+        if not 1 <= self._fill_factor < math.inf:
+            raise ValueError("The option `fill_factor` must be finite and at least 1.")
+        self._restart = operator.index(restart)
+        if self._restart < 1:
+            raise ValueError("The option `restart` must be positive.")
+
         self._ilu: Any = None
         # Iterations of the first corrector step with the present factorization
         self._reference: int | None = None
@@ -417,8 +436,8 @@ class IterativeSolver:
         try:
             self._ilu = spilu(
                 matrix,
-                drop_tol=self.DROP_TOL,
-                fill_factor=self.FILL_FACTOR,
+                drop_tol=self._drop_tol,
+                fill_factor=self._fill_factor,
                 permc_spec="NATURAL",
                 diag_pivot_thresh=0.0,
                 options={"SymmetricMode": True},
@@ -448,7 +467,7 @@ class IterativeSolver:
             operator = LinearOperator(
                 matrix.shape, matvec=lambda v: matrix @ precondition(v), dtype=np.float64
             )
-            restart = min(self.RESTART, b.size)
+            restart = min(self._restart, b.size)
             y, _ = gmres(
                 operator,
                 residual,
@@ -464,10 +483,33 @@ class IterativeSolver:
         return (solution if converged else None), iterations
 
 
-SOLVERS: dict[LinearSolverName, type[DirectSolver | IterativeSolver]] = {
-    "direct": DirectSolver,
-    "iterative": IterativeSolver,
-}
+SOLVERS: tuple[LinearSolverName, ...] = ("direct", "iterative")
+
+_ITERATIVE_OPTIONS = ("drop_tol", "fill_factor", "restart")
+
+
+def create_linear_solver(
+    name: LinearSolverName, options: Mapping[str, Any] | None
+) -> LinearSolver:
+    """Create a linear solver from the arguments of the user."""
+    if name not in SOLVERS:
+        names = ", ".join(map(repr, SOLVERS))
+        raise ValueError(f"`linear_solver` must be one of: {names}.")
+    if options is None:
+        options = {}
+    if not isinstance(options, Mapping):
+        raise TypeError("`linear_solver_options` must be a dictionary or None.")
+    if name == "direct":
+        if options:
+            raise ValueError("`linear_solver='direct'` has no options.")
+        return DirectSolver()
+    unknown = [key for key in options if key not in _ITERATIVE_OPTIONS]
+    if unknown:
+        raise ValueError(
+            f"Unknown options in `linear_solver_options`: {unknown}. Those of "
+            f"`linear_solver='iterative'` are: {', '.join(_ITERATIVE_OPTIONS)}."
+        )
+    return IterativeSolver(**options)
 
 
 class SparseCorrector:

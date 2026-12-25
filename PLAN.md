@@ -98,6 +98,7 @@ be written for the library.
 - [x] Failures: a smaller step first, and then status -7, with a message that suggests `'direct'`
 - [x] Reference data of hompack with its iterative solver
 - [x] Guidance in the docstrings on when to use it
+- [x] `linear_solver_options`, to tune the preconditioner and GMRES
 
 **Done when** the solutions are those of the direct solver on every sparse problem, steps and `njev`
 are equal or close to those of hompack with its iterative solver, and Bratu 3D with 8,000 unknowns
@@ -140,3 +141,4 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | The iterative solver uses the reverse Cuthill-McKee order, and reuses the preconditioner | About 3 times faster than the first prototype in three dimensions |
 | 2026-12-25 | The order for the direct solver is found with an incomplete factorization | The order is the same, and 4 s are saved for a 3D problem with 27,000 unknowns |
 | 2026-12-25 | The iterative solver scales the unknowns too | Otherwise `spilu` drops elements that matter if the unknowns have different units |
+| 2026-12-25 | `linear_solver_options` exposes `drop_tol`, `fill_factor` and `restart` | Hugo: expert users may need to tune them; the name follows `tr_options` of SciPy |

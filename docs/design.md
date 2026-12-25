@@ -204,8 +204,11 @@ at least 100. If it is exceeded, the step size is reduced and the limit is doubl
 | Bratu 2D | 22,500 | 6.5 | 5.6 | 8.4 |
 
 The direct solver stays the default. The iterative one can fail, and may not detect a loss of rank;
-both are also true in hompack. There are no parameters for the preconditioner, to keep the freedom to
-improve it.
+both are also true in hompack. Expert users can tune `drop_tol`, `fill_factor` and
+`restart` with `linear_solver_options`, because the best values depend on the problem. The name and
+the dictionary follow `tr_solver` and `tr_options` of `scipy.optimize.least_squares`; unlike there,
+options that would be ignored are an error. The other parameters of `spilu` and GMRES are not
+exposed: the step-size control and the ordering depend on them.
 
 ## 6. Code structure
 

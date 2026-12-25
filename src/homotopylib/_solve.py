@@ -3,7 +3,7 @@
 import math
 import operator
 import warnings
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import Any
 
 import numpy as np
@@ -16,7 +16,7 @@ from homotopylib._homotopy import Homotopy, Kind
 from homotopylib._numdiff import METHODS, Sparsity
 from homotopylib._numerics import EPS
 from homotopylib._result import MESSAGES, Status
-from homotopylib._sparse import SOLVERS, SparseCorrector
+from homotopylib._sparse import SparseCorrector, create_linear_solver
 from homotopylib._tracker import Settings, Tracker
 from homotopylib._typing import F64Array, JacobianMethod, LinearSolverName, SparseLike
 
@@ -102,6 +102,7 @@ def _solve(
     jac: Callable[..., Any] | JacobianMethod | None,
     jac_sparsity: SparseLike | None,
     linear_solver: LinearSolverName,
+    linear_solver_options: Mapping[str, Any] | None,
     callback: Callable[[OptimizeResult], object] | None,
     **options: Any,
 ) -> OptimizeResult:
@@ -114,9 +115,7 @@ def _solve(
     if not callable(jac) and not (isinstance(jac, str) and jac in METHODS + LIBRARIES):
         names = ", ".join(map(repr, METHODS + LIBRARIES))
         raise ValueError(f"`jac` must be callable, None, or one of: {names}.")
-    if linear_solver not in SOLVERS:
-        names = ", ".join(map(repr, SOLVERS))
-        raise ValueError(f"`linear_solver` must be one of: {names}.")
+    solver = create_linear_solver(linear_solver, linear_solver_options)
     if callback is not None and not callable(callback):
         raise TypeError("`callback` must be callable or None.")
     if not isinstance(args, tuple):
@@ -133,7 +132,7 @@ def _solve(
 
     homotopy = Homotopy(kind, fun, jac, x, args, sparsity)
     if homotopy.sparse:
-        corrector = SparseCorrector(homotopy, SOLVERS[linear_solver]())
+        corrector = SparseCorrector(homotopy, solver)
     elif linear_solver == "direct":
         corrector = DenseCorrector(homotopy)
     else:
@@ -194,6 +193,7 @@ def root(
     jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
     linear_solver: LinearSolverName = "direct",
+    linear_solver_options: Mapping[str, Any] | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -256,6 +256,23 @@ def root(
         * 'iterative' : GMRES, with an incomplete factorization as the preconditioner. It
           is for large problems whose factorization takes too much time or memory, such as
           those in three dimensions. It can fail, and may not detect a loss of rank.
+    linear_solver_options : dict, optional
+        Options of `linear_solver`, for expert users. The defaults may change.
+
+        * ``linear_solver='direct'`` : no options.
+        * ``linear_solver='iterative'`` : more fill-in makes the preconditioner better,
+          but also slower to compute and to apply. The two options that control it are
+          those of `scipy.sparse.linalg.spilu`.
+
+          drop_tol : float
+              Threshold below which elements of the incomplete factors are dropped, from 0
+              to 1. The default is 0.03.
+          fill_factor : float
+              Largest ratio between the numbers of nonzeros of the factors and of the
+              matrix, at least 1. The default is 2.
+          restart : int
+              Iterations of GMRES between restarts. More iterations help if the
+              convergence is slow, but need more memory. The default is 50.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -416,6 +433,7 @@ def root(
         jac,
         jac_sparsity,
         linear_solver,
+        linear_solver_options,
         callback,
         rtol=rtol,
         atol=atol,
@@ -437,6 +455,7 @@ def fixed_point(
     jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
     linear_solver: LinearSolverName = "direct",
+    linear_solver_options: Mapping[str, Any] | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -473,6 +492,8 @@ def fixed_point(
         `root`.
     linear_solver : {'direct', 'iterative'}, optional
         Method that solves the linear systems if the Jacobian is sparse; see `root`.
+    linear_solver_options : dict, optional
+        Options of `linear_solver`; see `root`.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -525,6 +546,7 @@ def fixed_point(
         jac,
         jac_sparsity,
         linear_solver,
+        linear_solver_options,
         callback,
         rtol=rtol,
         atol=atol,
@@ -546,6 +568,7 @@ def track_curve(
     jac: Callable[..., tuple[ArrayLike, SparseLike]] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
     linear_solver: LinearSolverName = "direct",
+    linear_solver_options: Mapping[str, Any] | None = None,
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
@@ -584,6 +607,8 @@ def track_curve(
         evaluations; see `root`.
     linear_solver : {'direct', 'iterative'}, optional
         Method that solves the linear systems if the Jacobian is sparse; see `root`.
+    linear_solver_options : dict, optional
+        Options of `linear_solver`; see `root`.
     rtol : float, optional
         Relative tolerance of the solution. The default is 1e-10.
     atol : float, optional
@@ -650,6 +675,7 @@ def track_curve(
         jac,
         jac_sparsity,
         linear_solver,
+        linear_solver_options,
         callback,
         rtol=rtol,
         atol=atol,
