@@ -28,11 +28,12 @@ This file is the single place where progress is tracked. The design is in
 - [x] Study the Fortran code and the Python bindings
 - [x] Test the riskiest assumptions with a throwaway prototype
 - [x] Write the design and this plan
-- [ ] Review by Hugo, with answers to Q1 to Q5
+- [x] Answers to Q1 to Q5
+- [ ] Approval of the pull request by Hugo
 
 ## M1 Project setup
 
-- [ ] `pyproject.toml`, `uv.lock`, licence, `.gitignore`, `AGENTS.md`
+- [ ] `pyproject.toml`, `uv.lock`, MIT licence, `.gitignore`, `AGENTS.md`
 - [ ] Ruff, Pyrefly and pre-push hooks
 - [ ] CI: lint, types, tests; lowest and highest dependency versions
 - [ ] Script that generates reference data with `hompack` 0.3.0, and the stored data
@@ -107,3 +108,8 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 |:--|:--|:--|
 | 2026-12-25 | Use SciPy's `qr_update` and `splu` instead of porting the kernels | Same steps as hompack in the prototype, with far less code |
 | 2026-12-25 | Reuse the sparse ordering between factorizations | Reordering each time was up to 3.5 times slower than hompack |
+| 2026-12-25 | AD through a callable, plus opt-in `'jax'` and `'autograd'` | Q1 |
+| 2026-12-25 | SciPy function names | Q2 |
+| 2026-12-25 | MIT licence | Q3: same as hompack |
+| 2026-12-25 | GMRES after 0.1 | Q4 |
+| 2026-12-25 | Pure Python, slower than Fortran for small problems | Q5 |

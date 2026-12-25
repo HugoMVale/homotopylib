@@ -1,8 +1,8 @@
 # homotopylib: design
 
 Status: **draft, awaiting review**. Progress is tracked in [PLAN.md](../PLAN.md).
-Decisions that need your answer are marked **[Q1]** to **[Q5]** and collected in
-[section 9](#9-questions-for-review).
+The questions marked **[Q1]** to **[Q5]** have been answered; see
+[section 9](#9-answered-questions).
 
 ## 1. Scope
 
@@ -69,7 +69,7 @@ track_curve(rho, x0, args=(), *, ...same keywords...) -> OptimizeResult
 - `root` solves `fun(x, *args) = 0`; `fixed_point` solves `fun(x, *args) = x`.
 - `track_curve` follows `rho(lam, x, *args) = 0` from `(0, x0)` to `lam = 1`. Its Jacobian
   returns the pair `(drho_dlam, drho_dx)`, as in hompack-python.
-- Function names are open: **[Q2]**.
+- The function names follow SciPy, not hompack-python **[Q2]**.
 
 ### Differences from hompack-python
 
@@ -112,7 +112,7 @@ separate modules, so the core never depends on an AD library.
 ### Automatic differentiation
 
 NumPy and SciPy cannot differentiate a function themselves, so AD needs a library that the
-*user's function* is written for. Proposal **[Q1]**:
+*user's function* is written for **[Q1]**:
 
 1. **Any AD tool works through a callable**, with nothing to install or configure here:
    `root(f, x0, jac=jax.jacfwd(f))`. Tested in the prototype with JAX and autograd,
@@ -218,14 +218,17 @@ Same conventions as hompack-python where they apply:
 
 For SciPy: private modules with a leading underscore, no dependency beyond NumPy and SciPy, and
 flat options, so that `scipy.optimize.root(method='...')` could call the solver with a thin
-wrapper. SciPy is BSD-licensed, which affects the choice of licence **[Q3]**.
+wrapper. The licence is MIT, like hompack; SciPy is under BSD-3-Clause, so the terms for code
+contributed there would be settled at that point **[Q3]**.
 
-## 9. Questions for review
+## 9. Answered questions
 
-| | Question | Proposal |
+Answered by Hugo on 2026-12-25.
+
+| | Question | Decision |
 |:--|:--|:--|
-| **Q1** | Is AD through a callable, plus opt-in `'jax'` and `'autograd'`, what you had in mind? Other libraries, such as PyTorch? | As in section 4, no others at first |
-| **Q2** | Function names: `root`, `fixed_point`, `track_curve` (SciPy) or `find_zero`, `find_fixed_point`, `track_curve` (hompack-python)? | The SciPy names |
-| **Q3** | Licence: BSD-3-Clause, the same as SciPy, or MIT, the same as hompack? | BSD-3-Clause |
-| **Q4** | Can the GMRES option of `qs` wait? Your README reports 0.3 s instead of 12 s with it, for a 3D problem with 8000 unknowns, so it matters for 3D. | Wait until after 0.1 |
-| **Q5** | Is a factor of 2 to 4 below Fortran acceptable for small, cheap problems? Going faster would need compiled code. | Yes, stay pure Python |
+| **Q1** | Form of AD support | Any AD tool through a callable, plus opt-in `'jax'` and `'autograd'` |
+| **Q2** | Function names | `root`, `fixed_point`, `track_curve` |
+| **Q3** | Licence | MIT, the same as hompack |
+| **Q4** | GMRES option of `qs` | After 0.1 |
+| **Q5** | Factor of 2 to 4 below Fortran for small, cheap problems | Accepted; stay pure Python |
