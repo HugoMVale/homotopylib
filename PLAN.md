@@ -1,0 +1,115 @@
+# Implementation plan
+
+This file is the single place where progress is tracked. The design is in
+[docs/design.md](docs/design.md).
+
+**Current state:** design under review. No implementation has started.
+
+## How it works
+
+- One milestone is one branch and one pull request, reviewed before the next one starts.
+- Boxes are ticked in the same pull request that does the work.
+- A milestone is finished only when its **Done when** condition holds and CI is green.
+- Changes to the design are made in `docs/design.md` in the same pull request, and listed in
+  the [decision log](#decision-log).
+
+| Milestone | Depends on | Status |
+|:--|:--|:--|
+| M0 Design and plan | | in review |
+| M1 Project setup | M0 | not started |
+| M2 Dense solver (`qf`) | M1 | not started |
+| M3 Finite differences and curve tracking | M2 | not started |
+| M4 Sparse solver (`qs`) | M3 | not started |
+| M5 Automatic differentiation | M4 | not started |
+| M6 Performance, documentation, release 0.1 | M5 | not started |
+
+## M0 Design and plan
+
+- [x] Study the Fortran code and the Python bindings
+- [x] Test the riskiest assumptions with a throwaway prototype
+- [x] Write the design and this plan
+- [x] Answers to Q1 to Q5
+- [ ] Approval of the pull request by Hugo
+
+## M1 Project setup
+
+- [ ] `pyproject.toml`, `uv.lock`, MIT licence, `.gitignore`, `AGENTS.md`
+- [ ] Ruff, Pyrefly and pre-push hooks
+- [ ] CI: lint, types, tests; lowest and highest dependency versions
+- [ ] Script that generates reference data with `hompack` 0.3.0, and the stored data
+
+**Done when** an empty package installs and passes every check in CI.
+
+## M2 Dense solver (`qf`)
+
+- [ ] Homotopy map and Jacobian for zeros and fixed points, with evaluation counters
+- [ ] Dense backend: factorization, tangent, Broyden update, corrector
+- [ ] Tracker: predictor, step-size control, main loop
+- [ ] Search for the point at `lambda = 1`
+- [ ] `root` and `fixed_point` with a callable `jac`; result, status codes, callback
+- [ ] Handling of unattainable tolerances
+
+**Done when** steps, `nfev`, `njev` and arc length match hompack on the Brown and Watson
+problems, and the rank-loss, lost-curve and corrector-failure statuses are each tested.
+
+## M3 Finite differences and curve tracking
+
+- [ ] Dense `'2-point'`, `'3-point'` and `'cs'`
+- [ ] `track_curve`, with the step in `lambda` reversed near 1
+- [ ] Non-finite values: step reduction, and status if unavoidable
+- [ ] Validation, exceptions, array copies, threads, nested solves
+
+**Done when** solves without `jac` match the evaluation counts of hompack for all three problem
+types, and every dense status code is tested.
+
+## M4 Sparse solver (`qs`)
+
+- [ ] Sparse backend: augmented matrix, cached ordering, factorization
+- [ ] Backward-error check, with full pivoting as the fallback
+- [ ] Detection of rank loss
+- [ ] Newton corrector
+- [ ] Column grouping for sparse finite differences
+- [ ] Sparse `jac` with and without `jac_sparsity`; changing patterns
+
+**Done when** steps and `njev` match hompack on the coupled, fold and Bratu problems, and a
+singular Jacobian is reported as rank loss.
+
+## M5 Automatic differentiation
+
+- [ ] `'jax'`: dense, sparse and `track_curve`; error if 64-bit mode is off
+- [ ] `'autograd'`
+- [ ] Clear errors for a missing library and for functions that cannot be differentiated
+- [ ] Warning for functions that return `float32`
+- [ ] Separate CI job; the main test suite runs without AD libraries
+
+**Done when** AD takes the same steps as an analytical Jacobian on every parity problem that can
+be written for the library.
+
+## M6 Performance, documentation, release 0.1
+
+- [ ] Benchmarks against hompack; profile and reduce overhead for small `n`
+- [ ] User guide: choosing `jac`, sparse problems, AD, what to do when a solve fails
+- [ ] API reference with tested examples
+- [ ] Notes on what a SciPy pull request would need
+- [ ] Release workflow
+
+**Done when** the package is no slower than the prototype figures in the design, and the
+documentation builds without warnings. Publishing to PyPI is Hugo's decision.
+
+## Later
+
+- GMRES option of `qs` for large 3D problems
+- Normal-flow and ODE methods
+- `restart`
+
+## Decision log
+
+| Date | Decision | Reason |
+|:--|:--|:--|
+| 2026-12-25 | Use SciPy's `qr_update` and `splu` instead of porting the kernels | Same steps as hompack in the prototype, with far less code |
+| 2026-12-25 | Reuse the sparse ordering between factorizations | Reordering each time was up to 3.5 times slower than hompack |
+| 2026-12-25 | AD through a callable, plus opt-in `'jax'` and `'autograd'` | Q1 |
+| 2026-12-25 | SciPy function names | Q2 |
+| 2026-12-25 | MIT licence | Q3: same as hompack |
+| 2026-12-25 | GMRES after 0.1 | Q4 |
+| 2026-12-25 | Pure Python, slower than Fortran for small problems | Q5 |
