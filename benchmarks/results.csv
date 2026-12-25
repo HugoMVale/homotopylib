@@ -1,0 +1,11 @@
+Problem,n,Jacobian,Steps,homotopylib (ms),hompack (ms)
+Brown,5,dense,7,2.48,0.864
+Watson,10,dense,273,89.4,29.5
+Random network,200,dense,13,29.8,62.4
+Random network,800,dense,14,1415,5555
+Two turning points,100,"sparse, direct",520,506,214
+Bratu 2D,2500,"sparse, direct",7,282,191
+Bratu 2D,22500,"sparse, direct",9,6230,7189
+Bratu 3D,8000,"sparse, direct",7,14908,14450
+Bratu 3D,8000,"sparse, iterative",7,555,213
+Bratu 3D,27000,"sparse, iterative",8,3100,1616

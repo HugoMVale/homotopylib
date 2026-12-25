@@ -3,7 +3,7 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** M6 is in review.
+**Current state:** M7, the last milestone, is in review.
 
 ## How it works
 
@@ -21,8 +21,8 @@ This file is the single place where progress is tracked. The design is in
 | M3 Finite differences and curve tracking | M2 | done |
 | M4 Sparse solver (`qs`) | M3 | done |
 | M5 Automatic differentiation | M4 | done |
-| M6 Iterative linear solver | M5 | in review |
-| M7 Performance, documentation, release 0.1 | M6 | not started |
+| M6 Iterative linear solver | M5 | done |
+| M7 Performance, documentation, release 0.1 | M6 | in review |
 
 ## M0 Design and plan
 
@@ -106,11 +106,11 @@ is at least 10 times faster than with the direct solver.
 
 ## M7 Performance, documentation, release 0.1
 
-- [ ] Benchmarks against hompack; profile and reduce overhead for small `n`
-- [ ] User guide: choosing `jac`, sparse problems, AD, what to do when a solve fails
-- [ ] API reference with tested examples
-- [ ] Notes on what a SciPy pull request would need
-- [ ] Release workflow
+- [x] Benchmarks against hompack; profile and reduce overhead for small `n`
+- [x] User guide: choosing `jac`, sparse problems, AD, what to do when a solve fails
+- [x] API reference with tested examples
+- [x] Notes on what a SciPy pull request would need
+- [x] Release workflow
 
 **Done when** the package is no slower than the prototype figures in the design, and the
 documentation builds without warnings. Publishing to PyPI is Hugo's decision.
@@ -142,3 +142,4 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | The order for the direct solver is found with an incomplete factorization | The order is the same, and 4 s are saved for a 3D problem with 27,000 unknowns |
 | 2026-12-25 | The iterative solver scales the unknowns too | Otherwise `spilu` drops elements that matter if the unknowns have different units |
 | 2026-12-25 | `linear_solver_options` exposes `drop_tol`, `fill_factor` and `restart` | Hugo: expert users may need to tune them; the name follows `tr_options` of SciPy |
+| 2026-12-25 | Sphinx instead of MkDocs | It renders docstrings in the style of SciPy |

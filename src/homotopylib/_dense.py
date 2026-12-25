@@ -5,7 +5,7 @@ from scipy.linalg import qr, qr_update
 from scipy.linalg.lapack import dtrtrs
 
 from homotopylib._homotopy import Homotopy
-from homotopylib._numerics import EPS, iteration_limit, norm
+from homotopylib._numerics import EPS, is_finite, iteration_limit, norm
 from homotopylib._result import SolveFailure, Status
 from homotopylib._typing import F64Array
 
@@ -147,6 +147,6 @@ class DenseCorrector:
 
     def _solve(self, b: F64Array) -> F64Array:
         x, info = dtrtrs(self._r, b @ self._q)
-        if info != 0 or not np.isfinite(x).all():
+        if info != 0 or not is_finite(x):
             raise SolveFailure(Status.RANK_LOSS)
         return x

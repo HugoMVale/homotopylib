@@ -1,6 +1,6 @@
 [project]
 name = "homotopylib"
-version = "0.1.0.dev0"
+version = "0.1.0"
 description = "Globally convergent homotopy methods for nonlinear systems."
 requires-python = ">=3.12"
 readme = "README.md"
@@ -11,7 +11,7 @@ authors = [
 ]
 keywords = ["mathematics", "nonlinear systems", "homotopy", "continuation"]
 classifiers = [
-    "Development Status :: 2 - Pre-Alpha",
+    "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Operating System :: OS Independent",
     "Programming Language :: Python",
@@ -27,6 +27,7 @@ dependencies = ["numpy>=1.26", "scipy>=1.13"]
 
 [project.urls]
 Repository = "https://github.com/HugoMVale/homotopylib"
+Changelog = "https://github.com/HugoMVale/homotopylib/blob/main/CHANGELOG.md"
 
 [dependency-groups]
 dev = [
@@ -38,6 +39,7 @@ dev = [
     "scipy-stubs>=1.16.0",
 ]
 autodiff = ["autograd>=1.7", "jax>=0.4.30"]
+docs = ["numpydoc>=1.8", "pydata-sphinx-theme>=0.16", "sphinx>=8.1"]
 
 [tool.uv]
 default-groups = ["dev"]
@@ -47,13 +49,13 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [tool.pytest.ini_options]
-testpaths = ["src", "tests"]
-addopts = "--doctest-modules --strict-markers"
+testpaths = ["src", "tests", "docs/guide"]
+addopts = "--doctest-modules --doctest-glob=*.rst --strict-markers"
 xfail_strict = true
 filterwarnings = ["error"]
 
 [tool.pyrefly]
-project-includes = ["src", "tests", "scripts"]
+project-includes = ["src", "tests", "scripts", "benchmarks"]
 search-path = ["src", "tests"]
 
 [tool.coverage.run]
