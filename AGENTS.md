@@ -37,3 +37,5 @@ uv run pre-commit install --hook-type pre-push
 - Follow the conventions of SciPy for names, arguments and results.
 - Public functions need full NumPy-style docstrings with examples; tests need a one-line docstring.
 - All code has type hints, and must pass Pyrefly.
+- Type aliases are defined once, in `src/homotopylib/_typing.py`. Use `F64Array` instead of
+  `NDArray[np.float64]`.

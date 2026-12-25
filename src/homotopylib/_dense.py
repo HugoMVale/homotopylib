@@ -1,15 +1,13 @@
 """Dense linear algebra and quasi-Newton corrector (the `qf` solver of hompack)."""
 
 import numpy as np
-from numpy.typing import NDArray
 from scipy.linalg import qr, qr_update
 from scipy.linalg.lapack import dtrtrs
 
 from homotopylib._homotopy import Homotopy
 from homotopylib._numerics import EPS, iteration_limit, norm
 from homotopylib._result import SolveFailure, Status
-
-type Array = NDArray[np.float64]
+from homotopylib._typing import F64Array
 
 _NOISE = 100 * EPS
 """Relative size below which a Broyden correction is considered to be roundoff."""
@@ -44,7 +42,7 @@ class DenseCorrector:
         self._last = np.zeros(n + 1)
         self._last[n] = 1.0
 
-    def tangent(self, y: Array, previous: Array) -> Array:
+    def tangent(self, y: F64Array, previous: F64Array) -> F64Array:
         """Compute the unit tangent at `y`, at an acute angle with `previous`."""
         self._factorize(y, previous)
         # The solution is in the kernel of the Jacobian
@@ -55,8 +53,14 @@ class DenseCorrector:
         return yp
 
     def correct_prediction(
-        self, y: Array, yp: Array, z: Array, rtol: float, atol: float, rebuild: bool
-    ) -> Array | None:
+        self,
+        y: F64Array,
+        yp: F64Array,
+        z: F64Array,
+        rtol: float,
+        atol: float,
+        rebuild: bool,
+    ) -> F64Array | None:
         """Return the predicted point `z` to the curve, or None if it does not converge.
 
         `y` is the current point, where the last Jacobian was evaluated and `yp` is the
@@ -81,11 +85,11 @@ class DenseCorrector:
                 raise
         return None
 
-    def begin_final_search(self, y: Array, yp: Array) -> None:
+    def begin_final_search(self, y: F64Array, yp: F64Array) -> None:
         """Prepare `correct` for the search of the point at `lam = 1`, from `y`."""
         self._restart_at(y, yp)
 
-    def correct(self, z: Array, yp: Array) -> Array:
+    def correct(self, z: F64Array, yp: F64Array) -> F64Array:
         """Update the Jacobian with the map at `z`, and compute the step from there."""
         f = self._augmented(self._homotopy.value(z), z, yp)
         step = z - self._z
@@ -101,18 +105,18 @@ class DenseCorrector:
         self._f = f
         return self._step()
 
-    def _augmented(self, rho: Array, z: Array, yp: Array) -> Array:
+    def _augmented(self, rho: F64Array, z: F64Array, yp: F64Array) -> F64Array:
         f = np.empty(self._n + 1)
         f[:-1] = rho
         f[-1] = self._row_scale * (yp @ z)
         return f
 
-    def _restart_at(self, z: Array, yp: Array) -> None:
+    def _restart_at(self, z: F64Array, yp: F64Array) -> None:
         """Start the iteration at `z`, where the Jacobian was last evaluated."""
         self._z = z
         self._f = self._augmented(self._rho, z, yp)
 
-    def _factorize(self, z: Array, last_row: Array) -> None:
+    def _factorize(self, z: F64Array, last_row: F64Array) -> None:
         """Evaluate and factorize the augmented Jacobian at `z`."""
         n = self._n
         rho, drho_dlam, jac, scale, shift = self._homotopy.linearize(z)
@@ -129,19 +133,19 @@ class DenseCorrector:
         if diagonal.min() <= diagonal.max() * EPS:
             raise SolveFailure(Status.RANK_LOSS)
 
-    def _update(self, u: Array, v: Array) -> None:
+    def _update(self, u: F64Array, v: F64Array) -> None:
         """Add the matrix `outer(u, v)`. The arguments are overwritten."""
         self._q, self._r = qr_update(
             self._q, self._r, u, v, overwrite_qruv=True, check_finite=False
         )
 
-    def _step(self) -> Array:
+    def _step(self) -> F64Array:
         """Compute the step that cancels the map, in the hyperplane."""
         rhs = -self._f
         rhs[-1] = 0.0
         return self._solve(rhs)
 
-    def _solve(self, b: Array) -> Array:
+    def _solve(self, b: F64Array) -> F64Array:
         x, info = dtrtrs(self._r, b @ self._q)
         if info != 0 or not np.isfinite(x).all():
             raise SolveFailure(Status.RANK_LOSS)

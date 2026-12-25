@@ -10,13 +10,11 @@ from dataclasses import dataclass
 from typing import Protocol
 
 import numpy as np
-from numpy.typing import NDArray
 from scipy.optimize import brentq
 
 from homotopylib._numerics import EPS, hermite, iteration_limit, norm
 from homotopylib._result import SolveFailure, Status
-
-type Array = NDArray[np.float64]
+from homotopylib._typing import F64Array
 
 _FIRST_STEP = 0.1
 _MIN_CURVATURE = 0.01
@@ -26,13 +24,19 @@ _MIN_COS_TURN = 0.5
 class Corrector(Protocol):
     """What the tracker needs from a method. Failures are raised as `SolveFailure`."""
 
-    def tangent(self, y: Array, previous: Array) -> Array:
+    def tangent(self, y: F64Array, previous: F64Array) -> F64Array:
         """Compute the unit tangent at `y`, at an acute angle with `previous`."""
         ...
 
     def correct_prediction(
-        self, y: Array, yp: Array, z: Array, rtol: float, atol: float, rebuild: bool
-    ) -> Array | None:
+        self,
+        y: F64Array,
+        yp: F64Array,
+        z: F64Array,
+        rtol: float,
+        atol: float,
+        rebuild: bool,
+    ) -> F64Array | None:
         """Return the predicted point `z` to the curve, or None if it does not converge.
 
         `y` is the current point and `yp` its tangent. `rebuild` tells that a previous
@@ -40,11 +44,11 @@ class Corrector(Protocol):
         """
         ...
 
-    def begin_final_search(self, y: Array, yp: Array) -> None:
+    def begin_final_search(self, y: F64Array, yp: F64Array) -> None:
         """Prepare `correct` for the search of the point at `lam = 1`, from `y`."""
         ...
 
-    def correct(self, z: Array, yp: Array) -> Array:
+    def correct(self, z: F64Array, yp: F64Array) -> F64Array:
         """Compute the step that brings `z` closer to the curve."""
         ...
 
@@ -71,7 +75,7 @@ class Tracker:
     ----------
     corrector : Corrector
         Method that returns points to the curve.
-    x0 : Array
+    x0 : F64Array
         Point of the curve at `lam = 0`.
     settings : Settings
         Settings.
@@ -80,7 +84,7 @@ class Tracker:
 
     Attributes
     ----------
-    y : Array
+    y : F64Array
         Current point of the curve.
     arc_length : float
         Length of the curve up to `y`.
@@ -93,7 +97,7 @@ class Tracker:
     def __init__(
         self,
         corrector: Corrector,
-        x0: Array,
+        x0: F64Array,
         settings: Settings,
         report: Callable[["Tracker"], bool] | None = None,
     ) -> None:
@@ -191,7 +195,9 @@ class Tracker:
         h = max(h, settings.min_factor * length, settings.min_step)
         self._h = min(h, settings.max_factor * length, settings.max_step, h_failed)
 
-    def _try_step(self, z: Array, rebuild: bool) -> tuple[Array, Array, float] | None:
+    def _try_step(
+        self, z: F64Array, rebuild: bool
+    ) -> tuple[F64Array, F64Array, float] | None:
         """Correct a predicted point.
 
         Returns

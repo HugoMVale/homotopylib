@@ -3,18 +3,19 @@
 import math
 
 import numpy as np
-from numpy.typing import NDArray
 from scipy.linalg.blas import dnrm2
+
+from homotopylib._typing import F64Array
 
 EPS = float(np.finfo(np.float64).eps)
 
 
-def norm(v: NDArray[np.float64]) -> float:
+def norm(v: F64Array) -> float:
     """Euclidean norm of a vector, faster than `numpy.linalg.norm` for short ones."""
     return float(dnrm2(v))
 
 
-def hermite[T: (float, NDArray[np.float64])](
+def hermite[T: (float, F64Array)](
     y0: T, dy0: T, y1: T, dy1: T, width: float, s: float
 ) -> T:
     """Evaluate at `s` the cubic with the given values and slopes at 0 and `width`."""

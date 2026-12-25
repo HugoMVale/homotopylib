@@ -3,15 +3,19 @@
 Most of them come from the test suite of the Fortran library `hompack`.
 """
 
+from __future__ import annotations
+
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import scipy.sparse as sp
-from numpy.typing import NDArray
 
-type Array = NDArray[np.float64]
+if TYPE_CHECKING:
+    # The script that generates the reference data runs without the package
+    from homotopylib._typing import F64Array
+
 type Kind = Literal["root", "fixed_point", "curve"]
 
 
@@ -26,40 +30,40 @@ class Problem:
 
     name: str
     kind: Kind
-    fun: Callable[..., Array]
+    fun: Callable[..., F64Array]
     jac: Callable[..., Any]
-    x0: Array
+    x0: F64Array
     sparsity: sp.csr_array | None = None
     tolerances: dict[str, float] = field(default_factory=dict)
 
 
-def brown_f(x: Array) -> Array:
+def brown_f(x: F64Array) -> F64Array:
     """Brown's almost-linear function, with a zero at `x = 1`."""
     v = x + x.sum() - (x.size + 1)
     v[0] = np.prod(x) - 1.0
     return v
 
 
-def brown_jac(x: Array) -> Array:
+def brown_jac(x: F64Array) -> F64Array:
     """Jacobian of `brown_f`."""
     jac = np.ones((x.size, x.size)) + np.eye(x.size)
     jac[0] = [np.prod(np.delete(x, j)) for j in range(x.size)]
     return jac
 
 
-def watson_f(x: Array) -> Array:
+def watson_f(x: F64Array) -> F64Array:
     """Watson's fixed-point map, whose zero curve is long and has many turns."""
     return np.exp(np.cos(np.arange(1, x.size + 1) * x.sum()))
 
 
-def watson_jac(x: Array) -> Array:
+def watson_jac(x: F64Array) -> F64Array:
     """Jacobian of `watson_f`."""
     i = np.arange(1, x.size + 1)
     column = -i * np.sin(i * x.sum()) * watson_f(x)
     return np.repeat(column[:, None], x.size, axis=1)
 
 
-def coupled_f(x: Array) -> Array:
+def coupled_f(x: F64Array) -> F64Array:
     """System of 8 equations of the sparse driver of HOMPACK90."""
     x1, x2, x3, x4, x5, x6, x7, x8 = x
     v = [
@@ -75,7 +79,7 @@ def coupled_f(x: Array) -> Array:
     return np.array(v) - 1.0
 
 
-def coupled_jac(x: Array) -> Array:
+def coupled_jac(x: F64Array) -> F64Array:
     """Jacobian of `coupled_f`, as a dense matrix."""
     x1, x2, x3, x4, x5, x6, x7, x8 = x
     jac = np.zeros((8, 8))
@@ -105,10 +109,10 @@ def _fold(m: int, mu: float, epsilon: float) -> Problem:
     matrix = laplacian(m, 2)
     scale = mu / (m + 1) ** 2
 
-    def rho(lam: float, x: Array) -> Array:
+    def rho(lam: float, x: F64Array) -> F64Array:
         return matrix @ x - lam * scale * np.exp(x / (1 + epsilon * x))
 
-    def jac(lam: float, x: Array) -> tuple[Array, sp.csr_array]:
+    def jac(lam: float, x: F64Array) -> tuple[F64Array, sp.csr_array]:
         source = scale * np.exp(x / (1 + epsilon * x))
         diagonal = sp.diags_array(lam * source / (1 + epsilon * x) ** 2)
         return -source, sp.csr_array(matrix - diagonal)

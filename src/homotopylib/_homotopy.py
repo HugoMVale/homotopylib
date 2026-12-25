@@ -5,11 +5,10 @@ from collections.abc import Callable
 from typing import Any, NamedTuple
 
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import ArrayLike
 
 from homotopylib._result import SolveFailure, Status
-
-type Array = NDArray[np.float64]
+from homotopylib._typing import F64Array
 
 
 class Kind(enum.Enum):
@@ -26,14 +25,14 @@ class Linearization(NamedTuple):
     because the best way to do so depends on how the matrix is stored.
     """
 
-    rho: Array
-    drho_dlam: Array
-    jac: Array
+    rho: F64Array
+    drho_dlam: F64Array
+    jac: F64Array
     scale: float
     shift: float
 
 
-def as_float_array(value: ArrayLike, name: str, shape: tuple[int, ...]) -> Array:
+def as_float_array(value: ArrayLike, name: str, shape: tuple[int, ...]) -> F64Array:
     """Convert a value returned by the user to a real array of the given shape.
 
     Scalars are accepted where the shape has a single element.
@@ -65,7 +64,7 @@ class Homotopy:
         Function `fun(x, *args)`.
     jac : Callable
         Jacobian `jac(x, *args)` of `fun`.
-    x0 : Array
+    x0 : F64Array
         Solution at `lam = 0`.
     args : tuple
         Extra arguments of `fun` and `jac`.
@@ -81,7 +80,7 @@ class Homotopy:
         kind: Kind,
         fun: Callable[..., ArrayLike],
         jac: Callable[..., ArrayLike],
-        x0: Array,
+        x0: F64Array,
         args: tuple[Any, ...] = (),
     ) -> None:
         self.kind = kind
@@ -93,7 +92,7 @@ class Homotopy:
         self._jac = jac
         self._args = args
 
-    def _evaluate(self, y: Array) -> tuple[Array, Array]:
+    def _evaluate(self, y: F64Array) -> tuple[F64Array, F64Array]:
         """Return the map and its derivative with respect to `lam`."""
         # The user gets a copy, which can be modified or kept
         x = y[1:].copy()
@@ -110,7 +109,7 @@ class Homotopy:
             raise SolveFailure(Status.NONFINITE)
         return rho, drho_dlam
 
-    def value(self, y: Array) -> Array:
+    def value(self, y: F64Array) -> F64Array:
         """Evaluate the map.
 
         Raises
@@ -120,7 +119,7 @@ class Homotopy:
         """
         return self._evaluate(y)[0]
 
-    def linearize(self, y: Array) -> Linearization:
+    def linearize(self, y: F64Array) -> Linearization:
         """Evaluate the map and its derivatives.
 
         Raises

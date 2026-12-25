@@ -7,7 +7,7 @@ from collections.abc import Callable
 from typing import Any
 
 import numpy as np
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import ArrayLike
 from scipy.optimize import OptimizeResult, OptimizeWarning
 
 from homotopylib._dense import DenseCorrector
@@ -15,9 +15,10 @@ from homotopylib._homotopy import Homotopy, Kind
 from homotopylib._numerics import EPS
 from homotopylib._result import MESSAGES, Status
 from homotopylib._tracker import Settings, Tracker
+from homotopylib._typing import F64Array
 
 
-def _validate_x0(x0: ArrayLike) -> NDArray[np.float64]:
+def _validate_x0(x0: ArrayLike) -> F64Array:
     array = np.asarray(x0)
     if not np.can_cast(array.dtype, np.float64, casting="same_kind"):
         raise TypeError(f"`x0` must be real, but got {array.dtype}.")
