@@ -3,7 +3,7 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** design under review. No implementation has started.
+**Current state:** the design is approved, and M1 is in review.
 
 ## How it works
 
@@ -15,8 +15,8 @@ This file is the single place where progress is tracked. The design is in
 
 | Milestone | Depends on | Status |
 |:--|:--|:--|
-| M0 Design and plan | | in review |
-| M1 Project setup | M0 | not started |
+| M0 Design and plan | | done |
+| M1 Project setup | M0 | in review |
 | M2 Dense solver (`qf`) | M1 | not started |
 | M3 Finite differences and curve tracking | M2 | not started |
 | M4 Sparse solver (`qs`) | M3 | not started |
@@ -29,14 +29,14 @@ This file is the single place where progress is tracked. The design is in
 - [x] Test the riskiest assumptions with a throwaway prototype
 - [x] Write the design and this plan
 - [x] Answers to Q1 to Q5
-- [ ] Approval of the pull request by Hugo
+- [x] Approval of the pull request by Hugo
 
 ## M1 Project setup
 
-- [ ] `pyproject.toml`, `uv.lock`, MIT licence, `.gitignore`, `AGENTS.md`
-- [ ] Ruff, Pyrefly and pre-push hooks
-- [ ] CI: lint, types, tests; lowest and highest dependency versions
-- [ ] Script that generates reference data with `hompack` 0.3.0, and the stored data
+- [x] `pyproject.toml`, `uv.lock`, MIT licence, `.gitignore`, `AGENTS.md`
+- [x] Ruff, Pyrefly and pre-push hooks
+- [x] CI: lint, types, tests; lowest and highest dependency versions
+- [x] Script that generates reference data with `hompack` 0.3.0, and the stored data
 
 **Done when** an empty package installs and passes every check in CI.
 

@@ -1,0 +1,67 @@
+[project]
+name = "homotopylib"
+version = "0.1.0.dev0"
+description = "Globally convergent homotopy methods for nonlinear systems."
+requires-python = ">=3.12"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [
+    { name = "Hugo Vale", email = "57530119+HugoMVale@users.noreply.github.com" },
+]
+keywords = ["mathematics", "nonlinear systems", "homotopy", "continuation"]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Topic :: Scientific/Engineering :: Mathematics",
+    "Typing :: Typed",
+]
+dependencies = ["numpy>=1.26", "scipy>=1.13"]
+
+[project.urls]
+Repository = "https://github.com/HugoMVale/homotopylib"
+
+[dependency-groups]
+dev = [
+    "pre-commit>=4.0.0",
+    "pyrefly>=1.4.0",
+    "pytest>=8.4.1",
+    "pytest-cov>=6.2.1",
+    "ruff>=0.17.1",
+    "scipy-stubs>=1.16.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["src", "tests"]
+addopts = "--doctest-modules --strict-markers"
+xfail_strict = true
+filterwarnings = ["error"]
+
+[tool.pyrefly]
+project-includes = ["src", "tests", "scripts"]
+search-path = ["src", "tests"]
+
+[tool.coverage.run]
+source = ["homotopylib"]
+branch = true
+
+[tool.ruff]
+line-length = 90
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "D", "NPY201", "B"]
+ignore = ["D100", "D104", "D205"]
+unfixable = ["F401"]
+pydocstyle = { convention = "numpy" }
