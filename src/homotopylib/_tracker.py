@@ -20,6 +20,12 @@ _FIRST_STEP = 0.1
 _MIN_CURVATURE = 0.01
 _MIN_COS_TURN = 0.5
 
+_MAX_DISTANCE = 10.0
+"""Largest distance to the curve of an accepted point, relative to the tolerance."""
+
+_MAX_FINAL_CORRECTIONS = 50
+"""Newton steps at `lam = 1`. One or two are enough, unless the Jacobian is singular."""
+
 
 class Corrector(Protocol):
     """What the tracker needs from a method. Failures are raised as `SolveFailure`."""
@@ -44,12 +50,20 @@ class Corrector(Protocol):
         """
         ...
 
+    def distance_to_curve(self) -> float:
+        """Estimate how far from the curve is the point where `tangent` was computed."""
+        ...
+
     def begin_final_search(self, y: F64Array, yp: F64Array) -> None:
         """Prepare `correct` for the search of the point at `lam = 1`, from `y`."""
         ...
 
     def correct(self, z: F64Array, yp: F64Array) -> F64Array:
         """Compute the step that brings `z` closer to the curve."""
+        ...
+
+    def correct_at_end(self, z: F64Array) -> F64Array:
+        """Compute the Newton step at `z` that keeps `lam`, with a new Jacobian."""
         ...
 
 
@@ -66,6 +80,8 @@ class Settings:
     max_step: float
     min_factor: float
     max_factor: float
+    any_solution: bool
+    """Whether any solution at `lam = 1` will do, even if it is not on the curve."""
 
 
 class Tracker:
@@ -85,7 +101,7 @@ class Tracker:
     Attributes
     ----------
     y : F64Array
-        Current point of the curve.
+        Current point of the curve, or the solution at the end.
     arc_length : float
         Length of the curve up to `y`.
     nit : int
@@ -123,6 +139,8 @@ class Tracker:
         self._curvature = 0.0
         self._track_rtol = settings.track_rtol
         self._track_atol = settings.track_atol
+        # Solution, once the curve has reached `lam = 1`
+        self._end: F64Array | None = None
 
     def run(self) -> Status:
         """Follow the curve, and return the outcome."""
@@ -134,8 +152,9 @@ class Tracker:
                 self._take_step()
                 if self._report is not None and self._report(self):
                     return Status.STOPPED
-                if self.y[0] >= 1:
-                    self._find_end_point()
+                if self._end is not None:
+                    self.arc_length += norm(self._end - self._y_old) - self._h_old
+                    self.y = self._end
                     return Status.SUCCESS
         except SolveFailure as failure:
             return failure.status
@@ -178,7 +197,7 @@ class Tracker:
             h_failed = h
             self._h = h / 2
 
-        self.y, self._yp, cos_turn = accepted
+        self.y, self._yp, cos_turn, self._end = accepted
         self._y_old, self._yp_old = y, yp
         self._h_old = length = norm(self.y - y)
         self.arc_length += length
@@ -199,25 +218,34 @@ class Tracker:
 
     def _try_step(
         self, z: F64Array, rebuild: bool
-    ) -> tuple[F64Array, F64Array, float] | None:
-        """Correct a predicted point.
+    ) -> tuple[F64Array, F64Array, float, F64Array | None] | None:
+        """Correct a predicted point, and find the solution if it passes `lam = 1`.
 
         Returns
         -------
         tuple or None
-            New point, its tangent, and the cosine of the angle with the previous tangent.
-            None if a smaller step should be tried.
+            New point, its tangent, the cosine of the angle with the previous tangent, and
+            the solution, or None if `lam = 1` has not been reached. None instead of the
+            tuple if a smaller step should be tried.
         """
         status = Status.CORRECTOR_FAILED
+        rtol, atol = self._track_rtol, self._track_atol
         try:
             corrected = self._corrector.correct_prediction(
-                self.y, self._yp, z, self._track_rtol, self._track_atol, rebuild
+                self.y, self._yp, z, rtol, atol, rebuild
             )
-            if corrected is not None:
+            if corrected is not None and self._is_ahead(corrected):
                 yp = self._corrector.tangent(corrected, self._yp)
                 cos_turn = float(yp @ self._yp)
-                if cos_turn >= _MIN_COS_TURN:
-                    return corrected, yp, cos_turn
+                max_distance = _MAX_DISTANCE * (rtol * norm(corrected) + atol)
+                if (
+                    cos_turn >= _MIN_COS_TURN
+                    and self._corrector.distance_to_curve() <= max_distance
+                ):
+                    end = None
+                    if corrected[0] >= 1:
+                        end = self._find_end_point(corrected, yp)
+                    return corrected, yp, cos_turn, end
         except SolveFailure as failure:
             if not failure.avoidable:
                 raise
@@ -226,58 +254,128 @@ class Tracker:
             raise SolveFailure(status)
         return None
 
-    def _find_end_point(self) -> None:
-        """Find the point at `lam = 1`, which is between the last two points.
+    def _is_ahead(self, new: F64Array) -> bool:
+        """Tell if a new point can be reached without turning more than what is allowed.
+
+        If the tangent never deviates from the current one by more than an angle, neither
+        does the line between the two points.
+        """
+        chord = new - self.y
+        return float(chord @ self._yp) >= _MIN_COS_TURN * norm(chord)
+
+    def _find_end_point(self, new: F64Array, yp: F64Array) -> F64Array:
+        """Find the solution at `lam = 1`, between the current point and a new one.
+
+        `yp` is the tangent at `new`. A failure is always avoidable, because the solution
+        may be found after a smaller step.
+        """
+        # A smaller tolerance has no meaning
+        self.rtol = max(self.rtol, EPS)
+        try:
+            point = self._search_end_point(new, yp)
+            return self._verify_end_point(point, norm(new - self.y))
+        except SolveFailure as failure:
+            raise SolveFailure(failure.status, avoidable=True) from None
+
+    def _search_end_point(self, y: F64Array, yp: F64Array) -> F64Array:
+        """Find a point of the curve close to `lam = 1`.
 
         Secant estimates of the point alternate with corrector steps.
         """
-        rtol, atol = max(self.rtol, EPS), self.atol
-        y_old, y, yp = self._y_old, self.y, self._yp
-        start = y_old
+        rtol, atol = self.rtol, self.atol
+        y_old, yp_old = self.y, self._yp
         length = norm(y - y_old)
 
-        s = self._interpolate_end(length, rtol, atol)
-        w = hermite(y_old, self._yp_old, y, yp, length, s)
+        s = _interpolate_end(y_old, yp_old, y, yp, length, rtol, atol)
+        w = hermite(y_old, yp_old, y, yp, length, s)
         self._corrector.begin_final_search(y, yp)
 
         # Last point on the other side of `lam = 1` from `y`
         opposite = y_old
-        try:
-            for _ in range(iteration_limit(rtol, atol)):
-                dw = self._corrector.correct(w, yp)
-                w = w + dw
-                if abs(w[0] - 1) <= rtol + atol:
-                    if norm(dw) <= rtol * norm(w[1:]) + atol:
-                        y = w
-                        return
-                    # Correct it again, without a new estimate
-                    continue
+        for _ in range(iteration_limit(rtol, atol)):
+            dw = self._corrector.correct(w, yp)
+            w = w + dw
+            if abs(w[0] - 1) <= rtol + atol:
+                if norm(dw) <= rtol * norm(w[1:]) + atol:
+                    return w
+                # Correct it again, without a new estimate
+                continue
 
-                y_old, y = y, w
-                bracketed = (y[0] - 1) * (y_old[0] - 1) <= 0
-                if bracketed:
-                    opposite = y_old
-                # The estimate must not be farther from `y` than the opposite point
-                dw = None
-                if y_old[0] != y[0]:
-                    dw = (1 - y[0]) / (y_old[0] - y[0]) * (y_old - y)
-                if dw is None or not (bracketed or norm(dw) <= norm(y - opposite)):
-                    dw = (1 - y[0]) / (opposite[0] - y[0]) * (opposite - y)
-                w = w + dw
-        finally:
-            self.y = y
-            self.arc_length += norm(y - start) - length
+            y_old, y = y, w
+            bracketed = (y[0] - 1) * (y_old[0] - 1) <= 0
+            if bracketed:
+                opposite = y_old
+            # The estimate must not be farther from `y` than the opposite point
+            dw = None
+            if y_old[0] != y[0]:
+                dw = (1 - y[0]) / (y_old[0] - y[0]) * (y_old - y)
+            if dw is None or not (bracketed or norm(dw) <= norm(y - opposite)):
+                dw = (1 - y[0]) / (opposite[0] - y[0]) * (opposite - y)
+            w = w + dw
         raise SolveFailure(Status.CORRECTOR_FAILED)
 
-    def _interpolate_end(self, length: float, rtol: float, atol: float) -> float:
-        """Find where the interpolant of the last step crosses `lam = 1`."""
-        ends = [float(v[0]) for v in (self._y_old, self._yp_old, self.y, self._yp)]
+    def _verify_end_point(self, point: F64Array, length: float) -> F64Array:
+        """Correct a point at exactly `lam = 1` with Newton steps, until they converge.
 
-        def excess(s: float) -> float:
-            return hermite(ends[0], ends[1], ends[2], ends[3], length, s) - 1
+        A point that is close to the curve and to `lam = 1` can still be far from the
+        solution, if the curve is steep there. This also detects points that are not on
+        the curve. The solution must not be farther from `point` than `length`, the length
+        of the last step, unless any solution will do.
 
-        # Not bracketed, by roundoff, if the last point is at `lam = 1`
-        if excess(length) <= 0:
-            return length
-        xtol, rtol = 2 * atol + EPS, 2 * rtol + 4 * EPS
-        return float(brentq(excess, 0.0, length, xtol=xtol, rtol=rtol))
+        If the steps stop decreasing, roundoff or noise limits the accuracy. The solution
+        is accepted if it is at least as accurate as the points of the curve, and the
+        tolerances are increased accordingly.
+        """
+        max_distance = math.inf if self._settings.any_solution else length
+        z = point.copy()
+        z[0] = 1.0
+        best, best_size = z, math.inf
+        # Longest step since the best point. The shortest one can be short by chance
+        error = math.inf
+        increases = 0
+        for _ in range(_MAX_FINAL_CORRECTIONS):
+            step = self._corrector.correct_at_end(z)
+            z = z + step
+            z[0] = 1.0
+            if norm(z - point) > max_distance:
+                break
+            size = norm(step[1:])
+            if size <= self.rtol * norm(z[1:]) + self.atol:
+                return z
+            if size < best_size:
+                best, best_size, error = z, size, size
+            else:
+                error = max(error, size)
+                increases += 1
+                if increases == 2:
+                    break
+
+        x_size = norm(best[1:])
+        if error > self._track_rtol * x_size + self._track_atol:
+            raise SolveFailure(Status.CORRECTOR_FAILED)
+        increase = error / (self.rtol * x_size + self.atol)
+        self.rtol *= increase
+        self.atol *= increase
+        return best
+
+
+def _interpolate_end(
+    y_old: F64Array,
+    yp_old: F64Array,
+    y: F64Array,
+    yp: F64Array,
+    length: float,
+    rtol: float,
+    atol: float,
+) -> float:
+    """Find where the interpolant of a step crosses `lam = 1`."""
+    ends = [float(v[0]) for v in (y_old, yp_old, y, yp)]
+
+    def excess(s: float) -> float:
+        return hermite(ends[0], ends[1], ends[2], ends[3], length, s) - 1
+
+    # Not bracketed, by roundoff, if the last point is at `lam = 1`
+    if excess(length) <= 0:
+        return length
+    xtol, rtol = 2 * atol + EPS, 2 * rtol + 4 * EPS
+    return float(brentq(excess, 0.0, length, xtol=xtol, rtol=rtol))

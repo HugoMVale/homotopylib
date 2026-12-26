@@ -298,10 +298,6 @@ class LinearSolver(Protocol):
         """
         ...
 
-    def begin_final_search(self) -> None:
-        """Prepare for systems whose failure cannot be avoided with a smaller step."""
-        ...
-
     def forget(self) -> None:
         """Discard what was kept, because the pattern of the matrix has changed."""
         ...
@@ -317,9 +313,6 @@ class DirectSolver:
     ) -> F64Array:
         """Solve a system."""
         return LinearSystem(matrix).solve(b)
-
-    def begin_final_search(self) -> None:
-        """Do nothing."""
 
     def forget(self) -> None:
         """Do nothing."""
@@ -378,15 +371,10 @@ class IterativeSolver:
         self._reference: int | None = None
         self._last_step = 0
         self._limit = self.MIN_LIMIT
-        self._limited = True
 
     def forget(self) -> None:
         """Discard the factorization."""
         self._ilu = None
-
-    def begin_final_search(self) -> None:
-        """Do not limit the iterations, because a failure would end the solve."""
-        self._limited = False
 
     def solve(
         self, matrix: sp.csc_array, b: F64Array, guess: F64Array | None = None
@@ -406,7 +394,7 @@ class IterativeSolver:
         if guess is not None:
             guess = guess * size
         is_step = guess is None
-        limit = self._limit if is_step and self._limited else self.MAX_LIMIT
+        limit = self._limit if is_step else self.MAX_LIMIT
         is_new = self._ilu is None
         if is_new:
             self._factorize(scaled)
@@ -543,6 +531,10 @@ class SparseCorrector:
         yp /= norm(yp)
         return yp if yp @ previous >= 0 else -yp
 
+    def distance_to_curve(self) -> float:
+        """Return zero: Newton steps are only short near the curve."""
+        return 0.0
+
     def correct_prediction(
         self,
         y: F64Array,
@@ -567,8 +559,7 @@ class SparseCorrector:
         return None
 
     def begin_final_search(self, y: F64Array, yp: F64Array) -> None:
-        """Prepare the linear solver; `correct` does not depend on previous points."""
-        self._solver.begin_final_search()
+        """Do nothing, because `correct` does not depend on the previous points."""
 
     def correct(self, z: F64Array, yp: F64Array) -> F64Array:
         """Compute the Newton step at `z`, in the hyperplane normal to `yp`."""
@@ -577,6 +568,16 @@ class SparseCorrector:
         rhs = np.zeros(self._n + 1)
         rhs[:-1] = -rho[pattern.order]
         return self._solve(pattern, matrix, rhs)
+
+    def correct_at_end(self, z: F64Array) -> F64Array:
+        """Compute the Newton step at `z` that keeps `lam`."""
+        rho, linearization = self._homotopy.linearize(z)
+        # The size of the derivatives with respect to `lam` must not matter
+        linearization = linearization._replace(drho_dlam=np.zeros(self._n))
+        fixed = np.zeros(self._n + 1)
+        fixed[0] = 1.0
+        pattern, matrix, _ = self._assemble(linearization, fixed)
+        return self._solve(pattern, matrix, np.append(-rho[pattern.order], 0.0))
 
     def _kernel(
         self, linearization: Linearization, vector: F64Array, guess: F64Array

@@ -141,6 +141,8 @@ class Homotopy:
         self._jac = jac
         self._args = args
         self._sparsity = sparsity
+        # Last point where the map was evaluated, and the value of the function there
+        self._last: tuple[F64Array, F64Array] | None = None
         self._first_jacobian: Any = None
         if callable(jac):
             # What the user returns tells whether it is sparse. It is kept, because the
@@ -159,9 +161,16 @@ class Homotopy:
         SolveFailure
             If the value is not finite.
         """
+        value = self._evaluate(y)
         if self.kind is Kind.CURVE:
-            return _finite(self._call(y))
-        return self._combine(y, self._call(y[1:]))[0]
+            return _finite(value)
+        return self._combine(y, value)[0]
+
+    def function_value(self, y: F64Array) -> F64Array:
+        """Return the value of the function of the user, which may not be finite."""
+        if self._last is not None and np.array_equal(self._last[0], y):
+            return self._last[1]
+        return self._evaluate(y)
 
     def linearize(self, y: F64Array) -> tuple[F64Array, Linearization]:
         """Evaluate the map and its derivatives.
@@ -174,8 +183,7 @@ class Homotopy:
         if self.kind is Kind.CURVE:
             rho = self.value(y)
             return rho, self._linearize_curve(y, rho)
-        x = y[1:]
-        value = self._call(x)
+        value = self._evaluate(y)
         rho, drho_dlam = self._combine(y, value)
         jac = _finite(self._jacobian(y, value))
         lam = float(y[0])
@@ -194,6 +202,12 @@ class Homotopy:
         if self.kind is Kind.CURVE and callable(self._jac):
             return self._linearize_curve(y, None)
         return self.linearize(y)[1]
+
+    def _evaluate(self, y: F64Array) -> F64Array:
+        """Evaluate the function of the user at a point `(lam, x)`."""
+        value = self._call(y if self.kind is Kind.CURVE else y[1:])
+        self._last = (y, value)
+        return value
 
     def _call(self, point: NDArray[Any]) -> NDArray[Any]:
         """Evaluate the function of the user at `x`, or at `(lam, x)` for curves.
@@ -232,7 +246,11 @@ class Homotopy:
                 drho_dlam = self.x0 - value
             else:
                 drho_dlam = value - x + self.x0
-            rho = x - self.x0 + y[0] * drho_dlam
+            if y[0] == 1:
+                # The same, but without cancellation, which matters if `value` is small
+                rho = x - value if self.kind is Kind.FIXED_POINT else value
+            else:
+                rho = x - self.x0 + y[0] * drho_dlam
         if not is_finite(rho):
             raise SolveFailure(Status.NONFINITE)
         return rho, drho_dlam

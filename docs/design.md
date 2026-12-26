@@ -84,7 +84,7 @@ track_curve(rho, x0, args=(), *, ...same keywords...) -> OptimizeResult
 
 ### Result
 
-`scipy.optimize.OptimizeResult` with `x`, `success`, `status`, `message`, `nit`, `nfev`,
+`scipy.optimize.OptimizeResult` with `x`, `fun`, `success`, `status`, `message`, `nit`, `nfev`,
 `njev`, `lam`, `arc_length`, and the `rtol` and `atol` in effect.
 
 - `status` is an `int`: 0 for success, negative for failures. Each failure of hompack keeps
@@ -210,6 +210,32 @@ the dictionary follow `tr_solver` and `tr_options` of `scipy.optimize.least_squa
 options that would be ignored are an error. The other parameters of `spilu` and GMRES are not
 exposed: the step-size control and the ordering depend on them.
 
+### Verification of points and solutions
+
+The steps along the curve are those of hompack. These checks are not in hompack, which can
+report success at a wrong point ([hompack#3](https://github.com/HugoMVale/hompack/issues/3)).
+
+**Points of the curve.** A step is repeated with half the size if
+
+- the line to the new point makes more than 60 degrees with the tangent. The tangent may turn
+  by 60 degrees at most in a step, so the curve cannot reach such a point;
+- the new point is farther from the curve than 10 times the tolerance (dense solver only). The
+  corrector stops when its steps are short, but they come from an approximate Jacobian. The new
+  Jacobian for the tangent gives the true distance at almost no cost.
+
+**Solution.** The search for `lam = 1` ends near the curve and near `lam = 1`, which does not
+bound the error of `x`: with `1e-10 * f(x)`, the curve is nearly parallel to the hyperplane
+`lam = 1`. So `lam` is then set to exactly 1, and `x` is corrected with Newton steps, each with a
+new Jacobian, until they are shorter than the tolerance. The map is not computed from
+`x - x0 + lam * (...)` there, but as `fun(x)`, whose digits would otherwise be lost if it is small.
+
+- If the steps stop decreasing, the function is noisy or the Jacobian is singular. The solution is
+  accepted, with increased tolerances and a warning, if it is as accurate as the curve.
+- If the solution is not found, the last step is repeated with half the size. The last point is
+  thus always on the curve.
+- For `track_curve`, the solution must be closer than the length of the last step, so that it is
+  on the same curve. For the others, any solution is good.
+
 ## 6. Code structure
 
 ```
@@ -230,9 +256,9 @@ benchmarks/           comparison with hompack; not part of the test suite
 docs/                 documentation for users, this file, and notes for SciPy
 ```
 
-The tracker talks to the backends through a small typed `Protocol` with four operations:
-tangent at a point, correction of a prediction, one corrector step, and preparation of the
-final search. This mirrors the deferred procedures of `augmented_state` in Fortran. State lives
+The tracker talks to the backends through a small typed `Protocol` with six operations:
+tangent at a point, distance from there to the curve, correction of a prediction, preparation of
+the final search, one corrector step, and one Newton step at `lam = 1`. This mirrors the deferred procedures of `augmented_state` in Fortran. State lives
 in local objects, so concurrent and nested solves are safe.
 
 Root finding inside the final search uses `scipy.optimize.brentq` instead of porting
@@ -253,7 +279,8 @@ Same conventions as hompack-python where they apply:
 ## 8. Testing and SciPy readiness
 
 1. **Parity.** Steps, evaluation counts, arc length and solution compared with hompack, on the
-   problems of its Fortran test suite. Reference values are stored in the repo, with the script
+   problems of its Fortran test suite. The verification of the solution adds one to three
+   evaluations. Reference values are stored in the repo, with the script
    that generates them, so the tests need no Fortran.
 2. **Failures.** Every status code reached by at least one test.
 3. **Contract.** Argument validation, exceptions, callbacks, copies of arrays, threads, nested

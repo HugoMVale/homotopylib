@@ -52,6 +52,15 @@ class DenseCorrector:
         self._update(self._last.copy(), self._row_scale * (yp - previous))
         return yp
 
+    def distance_to_curve(self) -> float:
+        """Estimate how far from the curve is the point where `tangent` was computed.
+
+        The corrector stops when its steps are short. Since they are found with an
+        approximate Jacobian, this can happen far from the curve. The Jacobian used by
+        `tangent` is new, so the length of the step that it gives is reliable.
+        """
+        return norm(self._solve(np.append(-self._rho, 0.0)))
+
     def correct_prediction(
         self,
         y: F64Array,
@@ -105,6 +114,13 @@ class DenseCorrector:
         self._f = f
         return self._step()
 
+    def correct_at_end(self, z: F64Array) -> F64Array:
+        """Compute the Newton step at `z` that keeps `lam`, with a new Jacobian."""
+        fixed = np.zeros(self._n + 1)
+        fixed[0] = 1.0
+        self._factorize(z, fixed, fixed_lam=True)
+        return self._solve(np.append(-self._rho, 0.0))
+
     def _augmented(self, rho: F64Array, z: F64Array, yp: F64Array) -> F64Array:
         f = np.empty(self._n + 1)
         f[:-1] = rho
@@ -116,12 +132,18 @@ class DenseCorrector:
         self._z = z
         self._f = self._augmented(self._rho, z, yp)
 
-    def _factorize(self, z: F64Array, last_row: F64Array) -> None:
-        """Evaluate and factorize the augmented Jacobian at `z`."""
+    def _factorize(
+        self, z: F64Array, last_row: F64Array, fixed_lam: bool = False
+    ) -> None:
+        """Evaluate and factorize the augmented Jacobian at `z`.
+
+        If `fixed_lam`, the derivatives with respect to `lam` are taken as zero, so that
+        their size does not matter.
+        """
         n = self._n
         rho, (drho_dlam, jac, scale, shift) = self._homotopy.linearize(z)
         matrix = np.empty((n + 1, n + 1), order="F")
-        matrix[:n, 0] = drho_dlam
+        matrix[:n, 0] = 0.0 if fixed_lam else drho_dlam
         np.multiply(jac, scale, out=matrix[:n, 1:])
         # Elements (i, i + 1)
         matrix.ravel(order="F")[n + 1 :: n + 2] += shift

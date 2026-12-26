@@ -3,7 +3,8 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** M7, the last milestone, is in review.
+**Current state:** the milestones are done. The findings of the independent review are being
+fixed, starting with R1.
 
 ## How it works
 
@@ -22,7 +23,12 @@ This file is the single place where progress is tracked. The design is in
 | M4 Sparse solver (`qs`) | M3 | done |
 | M5 Automatic differentiation | M4 | done |
 | M6 Iterative linear solver | M5 | done |
-| M7 Performance, documentation, release 0.1 | M6 | in review |
+| M7 Performance, documentation, release 0.1 | M6 | done |
+| R1 Correct results | M7 | in review |
+| R2 Sparse solvers | R1 | |
+| R3 Robustness | R2 | |
+| R4 Tests and CI | R3 | |
+| R5 Documentation | R4 | |
 
 ## M0 Design and plan
 
@@ -115,6 +121,43 @@ is at least 10 times faster than with the direct solver.
 **Done when** the package is no slower than the prototype figures in the design, and the
 documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 
+## Fixes after the independent review
+
+Where hompack has an error or a limitation, it is fixed here instead of repeated. The flaws that it
+shares are listed in [hompack#3](https://github.com/HugoMVale/hompack/issues/3).
+
+### R1 Correct results
+
+- [x] Verify the solution at exactly `lam = 1`, with new Jacobians
+- [x] Reject points that are not on the curve, or that need a turn of more than 60 degrees
+- [x] Repeat the last step with half the size if the solution is not found
+- [x] `fun` in the result
+
+**Done when** none of the false successes of the review remains, no problem that was solved
+correctly fails, and the steps are still those of hompack on the reference problems.
+
+### R2 Sparse solvers
+
+- [ ] Direct solver: no fill-in from the added row
+- [ ] Iterative solver: scale rows, columns, and rows again
+- [ ] Iterative solver: limit of the total work, and of GMRES iterations with a large `restart`
+
+### R3 Robustness
+
+- [ ] Solutions that are far from `x0`
+- [ ] Steps that end at `lam < 0`
+- [ ] Very large unknowns
+- [ ] Minor findings
+
+### R4 Tests and CI
+
+- [ ] Tests for the gaps found with mutations
+- [ ] CI with the newest versions of the dependencies
+
+### R5 Documentation
+
+- [ ] Advice on scaling, folds, noise and parameters; realistic promises
+
 ## Decision log
 
 | Date | Decision | Reason |
@@ -143,3 +186,7 @@ documentation builds without warnings. Publishing to PyPI is Hugo's decision.
 | 2026-12-25 | The iterative solver scales the unknowns too | Otherwise `spilu` drops elements that matter if the unknowns have different units |
 | 2026-12-25 | `linear_solver_options` exposes `drop_tol`, `fill_factor` and `restart` | Hugo: expert users may need to tune them; the name follows `tr_options` of SciPy |
 | 2026-12-25 | Sphinx instead of MkDocs | It renders docstrings in the style of SciPy |
+| 2026-12-26 | Flaws of hompack are fixed, not repeated | Hugo |
+| 2026-12-26 | The solution is verified at exactly `lam = 1`; the evaluations are one to three more than in hompack | A point close to the curve and to `lam = 1` can be far from the solution |
+| 2026-12-26 | `root` and `fixed_point` accept any verified solution; `track_curve` only one that is closer than the length of the last step | For a curve, a solution on another branch would be wrong |
+| 2026-12-26 | A singular Jacobian at the solution can make the solve fail, for example if there is a continuum of solutions | The solution cannot be verified; hompack returns one of them |
