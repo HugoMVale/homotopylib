@@ -4,7 +4,7 @@ This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
 **Current state:** the milestones are done. The findings of the independent review are being
-fixed; R2 is in review.
+fixed; R3 is in review.
 
 ## How it works
 
@@ -25,8 +25,8 @@ fixed; R2 is in review.
 | M6 Iterative linear solver | M5 | done |
 | M7 Performance, documentation, release 0.1 | M6 | done |
 | R1 Correct results | M7 | done |
-| R2 Sparse solvers | R1 | in review |
-| R3 Robustness | R2 | |
+| R2 Sparse solvers | R1 | done |
+| R3 Robustness | R2 | in review |
 | R4 Tests and CI | R3 | |
 | R5 Documentation | R4 | |
 
@@ -149,10 +149,14 @@ of hompack on the reference problems.
 
 ### R3 Robustness
 
-- [ ] Solutions that are far from `x0`
-- [ ] Steps that end at `lam < 0`
-- [ ] Very large unknowns
-- [ ] Minor findings
+- [x] Solutions that are far from `x0`: the default maximum step grows with the size of `x`
+- [x] Steps that end at `lam < 0`
+- [x] Very large unknowns, and equations in different units with the dense solver
+- [x] Minor findings: `fun` called before `jac`, stored zeros of patterns in DIA format, callbacks
+  that require the keyword, turns of 90 degrees, overflow warnings
+
+**Done when** the examples of the review are solved, and the steps are still those of hompack on the
+reference problems with its maximum step.
 
 ### R4 Tests and CI
 
@@ -180,7 +184,6 @@ of hompack on the reference problems.
 | 2026-12-25 | `'cs'` raises an error if the function returns real numbers | The Jacobian would silently be zero |
 | 2026-12-25 | Parity of `watson_10` with finite differences is checked within 1% (steps) and 2% (`nfev`) | hompack itself takes 273 or 275 steps if `x0` changes by 1e-16 |
 | 2026-12-25 | `jac_sparsity` only affects approximated Jacobians; what a callable `jac` returns decides if the solver is sparse | As in `solve_ivp`; a sparse `jac` does not need the pattern twice |
-| 2026-12-25 | A callable `jac` is evaluated before `fun` at the starting point | It tells whether the Jacobian is sparse; the value is reused, so it costs nothing |
 | 2026-12-25 | Rank loss is detected with an additional solve, not from the pivots | It is what hompack does, and it is cheaper and more reliable |
 | 2026-12-25 | With `jac='jax'`, `fun` is compiled too, and again at every solve | Evaluating JAX functions without compiling them is slow; a cache could use outdated values of variables that `fun` reads |
 | 2026-12-25 | With `jac='autograd'`, a function that returns an array of Python objects is an error | autograd would silently return a Jacobian of zeros |
@@ -197,3 +200,5 @@ of hompack on the reference problems.
 | 2026-12-26 | A singular Jacobian at the solution can make the solve fail, for example if there is a continuum of solutions | The solution cannot be verified; hompack returns one of them |
 | 2026-12-26 | The added row is scaled down to 1e-8 in the direct solver | It must not be a pivot early, which makes the factors dense |
 | 2026-12-26 | The iterative solver makes its preconditioner more accurate when it repeatedly fails | hompack iterates for minutes on a problem with 100 unknowns, and fails |
+| 2026-12-26 | The default maximum step is at least 5% of the norm of the current point | Otherwise, solutions farther than about 1000 cannot be reached |
+| 2026-12-26 | At the starting point, `fun` and then a callable `jac` are evaluated in advance | `jac` tells whether the Jacobian is sparse. `fun` comes first as in SciPy, because it may store what `jac` needs |

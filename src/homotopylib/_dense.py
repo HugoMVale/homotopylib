@@ -18,8 +18,8 @@ class DenseCorrector:
 
     The factorized matrix is the Jacobian of the homotopy map with one more row, a tangent
     vector `yp`. The row stands for the equation `yp @ dy = 0`, which keeps the iterates
-    in a hyperplane. It is multiplied by the size of the Jacobian, so that the detection
-    of rank loss does not depend on the scale of the map.
+    in a hyperplane. The other rows are divided by their largest element, so that neither
+    the accuracy nor the detection of rank loss depend on the units of the equations.
 
     Parameters
     ----------
@@ -33,8 +33,8 @@ class DenseCorrector:
         self._n = n
         self._q = np.empty((n + 1, n + 1))
         self._r = np.empty((n + 1, n + 1))
-        self._row_scale = 1.0
-        # Map where the Jacobian was last evaluated
+        self._row_size = np.ones(n)
+        # Scaled map where the Jacobian was last evaluated
         self._rho = np.empty(n)
         # Last point of the quasi-Newton iteration, and the augmented map there
         self._z = np.empty(n + 1)
@@ -49,7 +49,7 @@ class DenseCorrector:
         yp = self._solve(self._last)
         yp /= norm(yp)
         # Replace the last row, `previous`, by `yp`
-        self._update(self._last.copy(), self._row_scale * (yp - previous))
+        self._update(self._last.copy(), yp - previous)
         return yp
 
     def distance_to_curve(self) -> float:
@@ -76,7 +76,11 @@ class DenseCorrector:
         tangent. If `rebuild`, a new Jacobian at `z` is used instead of that one.
         """
         if rebuild:
-            self._factorize(z, yp)
+            try:
+                self._factorize(z, yp)
+            except SolveFailure as failure:
+                # The matrix is also singular if the curve has turned by 90 degrees
+                raise SolveFailure(failure.status, avoidable=True) from None
             self._restart_at(z, yp)
         else:
             self._restart_at(y, yp)
@@ -100,7 +104,9 @@ class DenseCorrector:
 
     def correct(self, z: F64Array, yp: F64Array) -> F64Array:
         """Update the Jacobian with the map at `z`, and compute the step from there."""
-        f = self._augmented(self._homotopy.value(z), z, yp)
+        with np.errstate(all="ignore"):
+            rho = self._homotopy.value(z) / self._row_size
+        f = self._augmented(rho, z, yp)
         step = z - self._z
         length = norm(step)
         if length > 0:
@@ -124,7 +130,7 @@ class DenseCorrector:
     def _augmented(self, rho: F64Array, z: F64Array, yp: F64Array) -> F64Array:
         f = np.empty(self._n + 1)
         f[:-1] = rho
-        f[-1] = self._row_scale * (yp @ z)
+        f[-1] = yp @ z
         return f
 
     def _restart_at(self, z: F64Array, yp: F64Array) -> None:
@@ -147,12 +153,16 @@ class DenseCorrector:
         np.multiply(jac, scale, out=matrix[:n, 1:])
         # Elements (i, i + 1)
         matrix.ravel(order="F")[n + 1 :: n + 2] += shift
-        self._row_scale = float(np.abs(matrix[:n]).max()) or 1.0
-        matrix[n] = self._row_scale * last_row
-        self._rho = rho
+        self._row_size = np.maximum(matrix[:n].max(axis=1), -matrix[:n].min(axis=1))
+        if self._row_size.min() == 0:
+            raise SolveFailure(Status.RANK_LOSS)
+        matrix[:n] /= self._row_size[:, None]
+        matrix[n] = last_row
+        self._rho = rho / self._row_size
+        # Each column is compared with its own size, which depends on the unit of `x`
+        column_size = np.sqrt(np.einsum("ij,ij->j", matrix, matrix))
         self._q, self._r = qr(matrix, overwrite_a=True, check_finite=False)
-        diagonal = np.abs(self._r.diagonal())
-        if diagonal.min() <= diagonal.max() * EPS:
+        if np.any(np.abs(self._r.diagonal()) <= EPS * column_size):
             raise SolveFailure(Status.RANK_LOSS)
 
     def _update(self, u: F64Array, v: F64Array) -> None:
