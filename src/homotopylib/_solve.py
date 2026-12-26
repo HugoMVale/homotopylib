@@ -274,6 +274,10 @@ def root(
           fill_factor : float
               Largest ratio between the numbers of nonzeros of the factors and of the
               matrix, at least 1. The default is 2.
+
+              This and `drop_tol` are initial values. If the solver repeatedly fails to
+              converge, `fill_factor` is doubled and `drop_tol` is divided by 10, up to
+              three times.
           restart : int
               Iterations of GMRES between restarts. More iterations help if the
               convergence is slow, but need more memory. The default is 50.

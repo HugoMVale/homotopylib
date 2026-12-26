@@ -25,6 +25,14 @@ _DIAGONAL_PIVOT = 1e-3
 _MAX_CONDITION = 0.01 / EPS
 """Condition number above which a matrix is considered singular."""
 
+_LAST_ROW_SIZE = 1e-8
+"""Size of the last row relative to the others, in the direct solver.
+
+This row is dense. If it became a pivot early, the factors would be dense too, so it must
+only be chosen if the Jacobian is nearly singular, as at the folds of the curve. The
+errors due to other small pivots are removed by the iterative refinement.
+"""
+
 _MAX_ERROR_FAST = 1e-12
 """Largest backward error that does not require a factorization with full pivoting."""
 
@@ -179,7 +187,7 @@ def _scale_rows(matrix: sp.csc_array) -> tuple[sp.csc_array, F64Array]:
 
 
 class LinearSystem:
-    """LU factorization of a sparse matrix, with safeguards.
+    """LU factorization of a sparse matrix whose last row is dense, with safeguards.
 
     The pivots are chosen on the diagonal if possible, which keeps the factors sparse, but
     does not bound their growth. If the result is not accurate, the matrix is factorized
@@ -198,6 +206,9 @@ class LinearSystem:
 
     def __init__(self, matrix: sp.csc_array) -> None:
         self._matrix, self._row_size = _scale_rows(matrix)
+        last = self._matrix.indices == matrix.shape[0] - 1
+        self._matrix.data[last] *= _LAST_ROW_SIZE
+        self._row_size[-1] /= _LAST_ROW_SIZE
         self._absolute = abs(self._matrix)
         self._row_norm = self._absolute @ np.ones(matrix.shape[0])
         self._full_pivoting = False
@@ -241,8 +252,10 @@ class LinearSystem:
         # matrix is nearly singular. This does not depend on the scale of the unknowns
         i = np.arange(1.0, self._row_size.size + 1)
         probe = (1 + 0.5 * np.sin(i**2)) * np.where(i % 2 == 0, -1.0, 1.0)
+        probe[-1] *= _LAST_ROW_SIZE
         with np.errstate(all="ignore"):
             size = self._absolute @ np.abs(self._lu.solve(probe))
+            size[-1] /= _LAST_ROW_SIZE
         return bool(np.all(size <= _MAX_CONDITION))
 
     def _refine(self, b: F64Array) -> tuple[F64Array, float]:
@@ -332,6 +345,10 @@ class IterativeSolver:
     increases after each failure, so that it adapts to problems that always need many
     iterations.
 
+    If this does not help, the factorization is not accurate enough for the problem. It is
+    then replaced by a more accurate one, with smaller elements and twice the size. After
+    a few such changes, the solve fails.
+
     Parameters
     ----------
     drop_tol : float, optional
@@ -340,6 +357,7 @@ class IterativeSolver:
         dimensions, where more would take too much time.
     fill_factor : float, optional
         Largest ratio between the numbers of nonzeros of the factors and of the matrix.
+        Both this and `drop_tol` are the initial values.
     restart : int, optional
         Iterations of GMRES between restarts.
     """
@@ -351,7 +369,10 @@ class IterativeSolver:
     STEP_TOL = 1e-6
 
     MIN_LIMIT = 100
-    MAX_LIMIT = 5000
+    MAX_LIMIT = 1000
+
+    MAX_CHANGES = 3
+    """Times that the factorization can be made more accurate."""
 
     def __init__(
         self, *, drop_tol: float = 3e-2, fill_factor: float = 2.0, restart: int = 50
@@ -371,6 +392,7 @@ class IterativeSolver:
         self._reference: int | None = None
         self._last_step = 0
         self._limit = self.MIN_LIMIT
+        self._changes = 0
 
     def forget(self) -> None:
         """Discard the factorization."""
@@ -381,7 +403,9 @@ class IterativeSolver:
     ) -> F64Array:
         """Solve a system."""
         # `spilu` drops elements that are small, which must not depend on the units of the
-        # unknowns
+        # equations and of the unknowns. The size of a column only has a meaning if the
+        # equations have the same scale
+        matrix, first_row_size = _scale_rows(matrix)
         size = np.maximum.reduceat(np.abs(matrix.data), matrix.indptr[:-1])
         if size.min() <= 0:
             raise SolveFailure(Status.RANK_LOSS)
@@ -390,7 +414,7 @@ class IterativeSolver:
         matrix = sp.csc_array((matrix.data / columns, *structure), shape=matrix.shape)
         scaled, row_size = _scale_rows(matrix)
         rows = sp.csr_array(scaled)
-        b = b / row_size
+        b = b / first_row_size / row_size
         if guess is not None:
             guess = guess * size
         is_step = guess is None
@@ -403,9 +427,18 @@ class IterativeSolver:
             self._factorize(scaled)
             solution, iterations = self._iterate(rows, b, guess, limit)
         if solution is None:
-            if is_step:
-                self._limit = min(2 * self._limit, self.MAX_LIMIT)
-            raise SolveFailure(Status.LINEAR_FAILED)
+            avoidable = True
+            if limit < self.MAX_LIMIT:
+                self._limit = min(2 * limit, self.MAX_LIMIT)
+            elif self._changes < self.MAX_CHANGES:
+                self._changes += 1
+                self._drop_tol /= 10
+                self._fill_factor *= 2
+                self._limit = self.MIN_LIMIT
+                self.forget()
+            else:
+                avoidable = False
+            raise SolveFailure(Status.LINEAR_FAILED, avoidable)
 
         if is_step:
             self._last_step = iterations
@@ -455,7 +488,7 @@ class IterativeSolver:
             operator = LinearOperator(
                 matrix.shape, matvec=lambda v: matrix @ precondition(v), dtype=np.float64
             )
-            restart = min(self._restart, b.size)
+            restart = min(self._restart, b.size, limit)
             y, _ = gmres(
                 operator,
                 residual,

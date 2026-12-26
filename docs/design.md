@@ -162,6 +162,9 @@ code is integrated there.
 - The cached ordering affects only speed, never correctness: any permutation is valid. It is
   recomputed if the sparsity pattern changes. This is why a `jac` that returns sparse matrices
   does not need `jac_sparsity`.
+- The added row is scaled down to 1e-8. If it became a pivot early, the factors would be dense:
+  in one dimension, a solve with 10,000 unknowns took 18 s instead of 0.3 s. It is now chosen
+  only if the Jacobian is nearly singular, as at a fold.
 - Diagonal pivots are preferred, to limit fill-in. The backward error of each solution is
   checked, and the matrix is factorized again with full partial pivoting if it is too large.
   If that does not help either, the step size is reduced, and status -7 is the last resort.
@@ -184,7 +187,8 @@ the augmented matrix after:
 
 - ordering it with the reverse Cuthill-McKee method, which suits incomplete factors better than the
   minimum-degree order of the direct solver;
-- scaling its rows *and columns*. Without the latter, elements that matter would be dropped if the
+- scaling its rows, *its columns*, and its rows again. The size of a column has no meaning until the
+  equations have the same scale. Without the latter, elements that matter would be dropped if the
   unknowns have different units. ILU(0) does not have this problem.
 
 The factorization is reused for the next matrices until the iterations increase by about half. A
@@ -192,7 +196,10 @@ typical solve needs 4 factorizations instead of 35.
 
 **Iterations.** `scipy.sparse.linalg.gmres` is used as it is. It does not detect stagnation, unlike
 the one of hompack, so a limit plays that role: 5 times what the last point of the curve needed, and
-at least 100. If it is exceeded, the step size is reduced and the limit is doubled.
+at least 100. If it is exceeded, the step size is reduced and the limit is doubled, up to 1000.
+If this limit is exceeded too, the factorization is not accurate enough for the problem:
+`fill_factor` is doubled and `drop_tol` is divided by 10. This happens up to three times, and then
+the solve ends with status -7. hompack has a fixed preconditioner, and no limit of the total work.
 
 **Speed**, complete solves in seconds, 2 cores:
 

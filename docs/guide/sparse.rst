@@ -60,8 +60,9 @@ True
 Tuning the iterative solver
 ---------------------------
 
-If the iterative solver fails with status -7, or is slow, a better preconditioner can help.
-Allow more nonzeros in its factors:
+If the iterative solver repeatedly fails to converge, it computes a more accurate
+preconditioner by itself, up to three times. If it is still slow, or ends with status -7, start
+with a better one, by allowing more nonzeros in its factors:
 
 >>> options = {"drop_tol": 1e-3, "fill_factor": 10}
 >>> sol = root(fun, np.zeros(n), jac=jac, linear_solver="iterative",

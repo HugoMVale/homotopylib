@@ -275,6 +275,8 @@ class Tracker:
             point = self._search_end_point(new, yp)
             return self._verify_end_point(point, norm(new - self.y))
         except SolveFailure as failure:
+            if failure.status is Status.LINEAR_FAILED:
+                raise
             raise SolveFailure(failure.status, avoidable=True) from None
 
     def _search_end_point(self, y: F64Array, yp: F64Array) -> F64Array:
