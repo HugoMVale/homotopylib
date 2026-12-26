@@ -168,6 +168,29 @@ def test_derivatives(library, name, sparse):
     assert_allclose(jac, expected, rtol=1e-12, atol=1e-14)
 
 
+@pytest.mark.parametrize("sparse", [False, True])
+def test_scales(library, sparse):
+    """The derivatives are scaled as those of the user."""
+    units = np.array([1e3, 1e-3])
+    equations = np.array([1e-5, 1e5])
+
+    def fun(x):
+        u = x / units
+        return equations * (u + 0.5 * library[1].sin(u) - 1.0)
+
+    def jac(x):
+        return np.diag(equations * (1 + 0.5 * np.cos(x / units)) / units)
+
+    options = {"x_scale": units, "fun_scale": equations}
+    expected = root(lambda x: np.asarray(fun(x)), np.zeros(2), jac=jac, **options)
+    if sparse:
+        options["jac_sparsity"] = np.eye(2)
+    result = root(fun, np.zeros(2), jac=library[0], **options)
+    assert result.success
+    assert result.nit == expected.nit
+    assert_allclose(result.x, expected.x, rtol=1e-12)
+
+
 def test_args(library):
     """Extra arguments of any type are passed on, and are not differentiated."""
     name, xp = library

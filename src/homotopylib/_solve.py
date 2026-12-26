@@ -35,6 +35,20 @@ def _validate_x0(x0: ArrayLike) -> F64Array:
     return x
 
 
+def _validate_scale(scale: ArrayLike | None, name: str, n: int) -> F64Array | None:
+    """Check a scale, and return one number per element."""
+    if scale is None:
+        return None
+    array = np.asarray(scale, dtype=np.float64)
+    if array.shape not in ((), (n,)):
+        raise ValueError(
+            f"`{name}` must be a number or have shape {(n,)}, but got {array.shape}."
+        )
+    if not (np.isfinite(array).all() and (array > 0).all()):
+        raise ValueError(f"`{name}` must be finite and positive.")
+    return np.broadcast_to(array, (n,)).copy()
+
+
 def _validate_number(value: float, name: str, *, zero: bool = False) -> float:
     value = float(value)
     if not (math.isfinite(value) and (value > 0 or (zero and value == 0))):
@@ -119,6 +133,8 @@ def _solve(
     args: Any,
     jac: Callable[..., Any] | JacobianMethod | None,
     jac_sparsity: SparseLike | None,
+    x_scale: ArrayLike | None,
+    fun_scale: ArrayLike | None,
     linear_solver: LinearSolverName,
     linear_solver_options: Mapping[str, Any] | None,
     callback: Callable[..., object] | None,
@@ -140,6 +156,16 @@ def _solve(
         args = (args,)
     x = _validate_x0(x0)
     settings = _validate_settings(kind, x.size, **options)
+    x_scales = _validate_scale(x_scale, "x_scale", x.size)
+    fun_scales = _validate_scale(fun_scale, "fun_scale", x.size)
+    if kind is Kind.FIXED_POINT:
+        # `fun(x)` has the units of `x`
+        fun_scales = x_scales
+    if x_scales is not None:
+        with np.errstate(all="ignore"):
+            x = x / x_scales
+        if not np.isfinite(x).all():
+            raise ValueError("`x0 / x_scale` must be finite.")
 
     sparsity = None
     if jac_sparsity is not None and not callable(jac):
@@ -148,7 +174,7 @@ def _solve(
         fun, jac = differentiate(jac, kind, fun, args, x.size, sparsity)
         args = ()
 
-    homotopy = Homotopy(kind, fun, jac, x, args, sparsity)
+    homotopy = Homotopy(kind, fun, jac, x, args, sparsity, x_scales, fun_scales)
     if homotopy.sparse:
         corrector = SparseCorrector(homotopy, solver)
     elif linear_solver == "direct":
@@ -158,7 +184,7 @@ def _solve(
 
     def progress(tracker: Tracker) -> dict[str, Any]:
         return {
-            "x": tracker.y[1:].copy(),
+            "x": homotopy.original(tracker.y),
             "lam": float(tracker.y[0]),
             "arc_length": tracker.arc_length,
             "nit": tracker.nit,
@@ -183,7 +209,7 @@ def _solve(
 
     tracker = Tracker(corrector, x, settings, None if callback is None else report)
     status = tracker.run()
-    value = homotopy.function_value(tracker.y)
+    value = homotopy.original_value(tracker.y)
 
     if homotopy.low_precision:
         name = "rho" if kind is Kind.CURVE else "fun"
@@ -219,6 +245,8 @@ def root(
     *,
     jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    x_scale: ArrayLike | None = None,
+    fun_scale: ArrayLike | None = None,
     linear_solver: LinearSolverName = "direct",
     linear_solver_options: Mapping[str, Any] | None = None,
     rtol: float = 1e-10,
@@ -275,6 +303,15 @@ def root(
         uses sparse linear algebra. Automatic differentiation uses the pattern too.
         It has no effect if `jac` is callable: what `jac` returns determines whether the
         Jacobian is sparse.
+    x_scale : array_like, optional
+        Typical size of each unknown, a number or an array of shape (n,). Set it if the
+        unknowns have different units, or are far from one. The solver works with
+        ``x / x_scale``, so the scale changes the curve, the steps and the meaning of the
+        tolerances, but not the solution. The default is 1.
+    fun_scale : array_like, optional
+        Typical size of the terms of each equation, a number or an array of shape (n,).
+        The solver works with ``fun(x) / fun_scale``, which it adds to ``x / x_scale``, so
+        both should have similar sizes. The default is 1.
     linear_solver : {'direct', 'iterative'}, optional
         Method that solves the linear systems if the Jacobian is sparse:
 
@@ -305,7 +342,8 @@ def root(
               Iterations of GMRES between restarts. More iterations help if the
               convergence is slow, but need more memory. The default is 50.
     rtol : float, optional
-        Relative tolerance of the solution. The default is 1e-10.
+        Relative tolerance of the solution. The default is 1e-10. The error of
+        ``x / x_scale`` is about ``rtol*norm(x / x_scale) + atol``.
     atol : float, optional
         Absolute tolerance of the solution. The default is 1e-10.
     maxiter : int, optional
@@ -327,8 +365,8 @@ def root(
         ``(sqrt(n + 1) + 4)*eps``, where ``eps`` is the machine precision.
     max_step : float, optional
         Maximum length of a step, before the correction that returns to the curve. The
-        default is ``max(1, 0.1*sqrt(n), 0.05*norm(y))``, where ``y = (lam, x)`` is the
-        current point.
+        default is ``max(1, 0.1*sqrt(n), 0.05*norm(y))``, where
+        ``y = (lam, x / x_scale)`` is the current point.
     min_factor : float, optional
         Minimum ratio between the lengths of consecutive steps, at most 1. The default is
         0.1. It does not limit the reduction of a step that failed.
@@ -363,7 +401,7 @@ def root(
         lam : float
             Homotopy parameter at `x`; 1 if `success`.
         arc_length : float
-            Length of the curve followed, in the space of ``(lam, x)``.
+            Length of the curve followed, in the space of ``(lam, x / x_scale)``.
         nit : int
             Number of steps along the curve.
         nfev : int
@@ -467,6 +505,8 @@ def root(
         args,
         jac,
         jac_sparsity,
+        x_scale,
+        fun_scale,
         linear_solver,
         linear_solver_options,
         callback,
@@ -489,6 +529,7 @@ def fixed_point(
     *,
     jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    x_scale: ArrayLike | None = None,
     linear_solver: LinearSolverName = "direct",
     linear_solver_options: Mapping[str, Any] | None = None,
     rtol: float = 1e-10,
@@ -525,6 +566,8 @@ def fixed_point(
     jac_sparsity : {array_like, sparse array}, optional
         Sparsity pattern of the Jacobian, to approximate it with few evaluations; see
         `root`.
+    x_scale : array_like, optional
+        Typical size of each unknown; see `root`. It also applies to `fun`.
     linear_solver : {'direct', 'iterative'}, optional
         Method that solves the linear systems if the Jacobian is sparse; see `root`.
     linear_solver_options : dict, optional
@@ -580,6 +623,8 @@ def fixed_point(
         args,
         jac,
         jac_sparsity,
+        x_scale,
+        None,
         linear_solver,
         linear_solver_options,
         callback,
@@ -602,6 +647,7 @@ def track_curve(
     *,
     jac: Callable[..., tuple[ArrayLike, SparseLike]] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    x_scale: ArrayLike | None = None,
     linear_solver: LinearSolverName = "direct",
     linear_solver_options: Mapping[str, Any] | None = None,
     rtol: float = 1e-10,
@@ -640,6 +686,9 @@ def track_curve(
     jac_sparsity : {array_like, sparse array}, optional
         Sparsity pattern of the Jacobian with respect to ``x``, to approximate it with few
         evaluations; see `root`.
+    x_scale : array_like, optional
+        Typical size of each unknown; see `root`. The elements of `rho` need no scale,
+        because their size does not change the curve.
     linear_solver : {'direct', 'iterative'}, optional
         Method that solves the linear systems if the Jacobian is sparse; see `root`.
     linear_solver_options : dict, optional
@@ -709,6 +758,8 @@ def track_curve(
         args,
         jac,
         jac_sparsity,
+        x_scale,
+        None,
         linear_solver,
         linear_solver_options,
         callback,

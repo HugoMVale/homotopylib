@@ -4,7 +4,7 @@ This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
 **Current state:** the milestones are done. The findings of the independent review are being
-fixed; R3 is in review.
+fixed; R4 is in review.
 
 ## How it works
 
@@ -26,9 +26,10 @@ fixed; R3 is in review.
 | M7 Performance, documentation, release 0.1 | M6 | done |
 | R1 Correct results | M7 | done |
 | R2 Sparse solvers | R1 | done |
-| R3 Robustness | R2 | in review |
-| R4 Tests and CI | R3 | |
-| R5 Documentation | R4 | |
+| R3 Robustness | R2 | done |
+| R4 Scaling | R3 | in review |
+| R5 Tests and CI | R4 | |
+| R6 Documentation | R5 | |
 
 ## M0 Design and plan
 
@@ -158,12 +159,21 @@ of hompack on the reference problems.
 **Done when** the examples of the review are solved, and the steps are still those of hompack on the
 reference problems with its maximum step.
 
-### R4 Tests and CI
+### R4 Scaling
+
+- [x] `x_scale` in the three functions, and `fun_scale` in `root`
+- [x] Tolerances, steps and arc length in scaled variables; results in the original units
+- [x] Section on scaling in the guide, with an example that needs it
+
+**Done when** a problem in any units, with the right scales, is solved with the same steps as in
+natural units, for every kind of Jacobian and both linear solvers.
+
+### R5 Tests and CI
 
 - [ ] Tests for the gaps found with mutations
 - [ ] CI with the newest versions of the dependencies
 
-### R5 Documentation
+### R6 Documentation
 
 - [ ] Advice on scaling, folds, noise and parameters; realistic promises
 
@@ -202,3 +212,6 @@ reference problems with its maximum step.
 | 2026-12-26 | The iterative solver makes its preconditioner more accurate when it repeatedly fails | hompack iterates for minutes on a problem with 100 unknowns, and fails |
 | 2026-12-26 | The default maximum step is at least 5% of the norm of the current point | Otherwise, solutions farther than about 1000 cannot be reached |
 | 2026-12-26 | At the starting point, `fun` and then a callable `jac` are evaluated in advance | `jac` tells whether the Jacobian is sparse. `fun` comes first as in SciPy, because it may store what `jac` needs |
+| 2026-12-26 | `x_scale` and `fun_scale` are included before 0.1 | Hugo; mixed units were the main cause of failure in random tests |
+| 2026-12-26 | The name is `fun_scale`, not `f_scale` | `f_scale` has another meaning in `least_squares` |
+| 2026-12-26 | `track_curve` has no `fun_scale` | The size of `rho` does not change the curve |

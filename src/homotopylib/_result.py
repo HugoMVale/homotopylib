@@ -21,7 +21,7 @@ MESSAGES: dict[Status, str] = {
     Status.STEP_LIMIT: "The maximum number of steps along the curve was reached.",
     Status.LOST_CURVE: (
         "The zero curve was lost, because `lam` became negative; if this was not a turn "
-        "of the curve, try a smaller `max_step`, `track_rtol` and `track_atol`."
+        "of the curve, check the scales, or try a smaller `max_step`."
     ),
     Status.RANK_LOSS: "The Jacobian of the homotopy map lost full rank.",
     Status.CORRECTOR_FAILED: (

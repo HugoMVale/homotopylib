@@ -92,6 +92,9 @@ class Homotopy:
     \(\rho(\lambda, x) = \lambda g(x) + (1 - \lambda)(x - x_0)\), with \(g(x) = f(x)\) and
     \(g(x) = x - f(x)\), respectively. For curves, it is the function of the user.
 
+    All the points and values are scaled: the user gets `x * x_scale`, and `fun` is
+    divided by `fun_scale`. Only this class knows about the original variables.
+
     Parameters
     ----------
     kind : Kind
@@ -102,12 +105,16 @@ class Homotopy:
         Jacobian `jac(x, *args)` of `fun`. For curves, `jac(lam, x, *args)` returns the
         pair `(drho_dlam, drho_dx)`. Otherwise, the way to approximate it.
     x0 : F64Array
-        Solution at `lam = 0`.
+        Scaled solution at `lam = 0`.
     args : tuple
         Extra arguments of `fun` and `jac`.
     sparsity : Sparsity or None
         Sparsity pattern of the derivatives with respect to `x`, if they are approximated
         and sparse.
+    x_scale : F64Array or None
+        Size of each unknown.
+    fun_scale : F64Array or None
+        Size of each element of `fun`. It must be equal to `x_scale` for fixed points.
 
     Attributes
     ----------
@@ -130,6 +137,8 @@ class Homotopy:
         x0: F64Array,
         args: tuple[Any, ...] = (),
         sparsity: Sparsity | None = None,
+        x_scale: F64Array | None = None,
+        fun_scale: F64Array | None = None,
     ) -> None:
         self.kind = kind
         self.x0 = x0
@@ -141,6 +150,8 @@ class Homotopy:
         self._jac = jac
         self._args = args
         self._sparsity = sparsity
+        self._x_scale = x_scale
+        self._fun_scale = fun_scale
         self._first_value: F64Array | None = None
         self._first_jacobian: Any = None
         if callable(jac):
@@ -168,13 +179,24 @@ class Homotopy:
         return self._combine(y, value)[0]
 
     def function_value(self, y: F64Array) -> F64Array:
-        """Return the value of the function of the user, which may not be finite."""
+        """Return the scaled value of `fun`, which may not be finite."""
         if self._first_value is not None:
             # Evaluated in advance at the starting point. It is not always needed there
             value, self._first_value = self._first_value, None
             if y[0] == 0 and np.array_equal(y[1:], self.x0):
                 return value
         return self._call(y if self.kind is Kind.CURVE else y[1:])
+
+    def original(self, y: F64Array) -> F64Array:
+        """Return `x` in the units of the user."""
+        return self._unscale(y[1:]).copy()
+
+    def original_value(self, y: F64Array) -> F64Array:
+        """Return the value of `fun` in the units of the user."""
+        return self._call(y if self.kind is Kind.CURVE else y[1:], scaled=False)
+
+    def _unscale(self, x: NDArray[Any]) -> NDArray[Any]:
+        return x if self._x_scale is None else x * self._x_scale
 
     def linearize(self, y: F64Array) -> tuple[F64Array, Linearization]:
         """Evaluate the map and its derivatives.
@@ -207,7 +229,7 @@ class Homotopy:
             return self._linearize_curve(y, None)
         return self.linearize(y)[1]
 
-    def _call(self, point: NDArray[Any]) -> NDArray[Any]:
+    def _call(self, point: NDArray[Any], scaled: bool = True) -> NDArray[Any]:
         """Evaluate the function of the user at `x`, or at `(lam, x)` for curves.
 
         The function gets a copy of `x`, which it can modify or keep. The array that it
@@ -216,12 +238,20 @@ class Homotopy:
         self.nfev += 1
         if self.kind is Kind.CURVE:
             name = "rho"
-            value = self._fun(point[0].item(), point[1:].copy(), *self._args)
+            x = self._unscale(point[1:])
+            value = self._fun(point[0].item(), x.copy(), *self._args)
         else:
             name = "fun"
-            value = self._fun(point.copy(), *self._args)
+            value = self._fun(self._unscale(point).copy(), *self._args)
+        array = self._check_value(value, name, point.dtype.kind == "c")
+        if self._fun_scale is None or not scaled:
+            return array
+        with np.errstate(all="ignore"):
+            return array / self._fun_scale
 
-        if point.dtype.kind == "c":
+    def _check_value(self, value: Any, name: str, is_complex: bool) -> NDArray[Any]:
+        """Check what the function returned, and copy it."""
+        if is_complex:
             array = np.asarray(value)
             if array.dtype.kind != "c":
                 raise TypeError(
@@ -261,7 +291,7 @@ class Homotopy:
             value, self._first_jacobian = self._first_jacobian, None
             return value
         self.njev += 1
-        x = y[1:].copy()
+        x = self.original(y)
         if self.kind is not Kind.CURVE:
             return self._jac(x, *self._args)
         pair = self._jac(float(y[0]), x, *self._args)
@@ -274,15 +304,35 @@ class Homotopy:
         return value[1] if self.kind is Kind.CURVE else value
 
     def _convert(self, jac: Any) -> Any:
-        """Check a Jacobian returned by the user, and store it as the solver expects."""
+        """Check and scale a Jacobian returned by the user.
+
+        The result is stored as the solver expects.
+        """
         shape = (self.n, self.n)
         if self.sparse:
             if not sp.issparse(jac):
                 jac = sp.csc_array(as_float_array(jac, "jac", shape))
-            return _as_csc(jac, shape)
+            return self._scale_sparse(_as_csc(jac, shape))
         if sp.issparse(jac):
             jac = jac.toarray()
-        return as_float_array(jac, "jac", shape)
+        jac = as_float_array(jac, "jac", shape)
+        with np.errstate(all="ignore"):
+            if self._x_scale is not None:
+                jac = jac * self._x_scale
+            if self._fun_scale is not None:
+                jac = jac / self._fun_scale[:, None]
+        return jac
+
+    def _scale_sparse(self, jac: sp.csc_array) -> sp.csc_array:
+        data = jac.data
+        with np.errstate(all="ignore"):
+            if self._x_scale is not None:
+                data = data * np.repeat(self._x_scale, np.diff(jac.indptr))
+            if self._fun_scale is not None:
+                data = data / self._fun_scale[jac.indices]
+        if data is jac.data:
+            return jac
+        return sp.csc_array((data, jac.indices, jac.indptr), shape=jac.shape)
 
     def _jacobian(self, y: F64Array, value: F64Array) -> Any:
         """Return the Jacobian of `fun` at `x`, where its value is `value`."""

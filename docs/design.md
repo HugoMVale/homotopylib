@@ -56,13 +56,14 @@ of the solutions.
 ## 3. Public API
 
 ```python
-root(fun, x0, args=(), *, jac=None, jac_sparsity=None, rtol=1e-10, atol=1e-10,
+root(fun, x0, args=(), *, jac=None, jac_sparsity=None, x_scale=None, fun_scale=None,
+     linear_solver='direct', linear_solver_options=None, rtol=1e-10, atol=1e-10,
      maxiter=1000, callback=None, track_rtol=None, track_atol=None,
      min_step=None, max_step=None, min_factor=0.1, max_factor=7.0) -> OptimizeResult
 
-fixed_point(fun, x0, args=(), *, ...same keywords...) -> OptimizeResult
+fixed_point(fun, x0, args=(), *, ...same keywords, except fun_scale...) -> OptimizeResult
 
-track_curve(rho, x0, args=(), *, ...same keywords...) -> OptimizeResult
+track_curve(rho, x0, args=(), *, ...same keywords, except fun_scale...) -> OptimizeResult
 ```
 
 - `root` solves `fun(x, *args) = 0`; `fixed_point` solves `fun(x, *args) = x`.
@@ -248,6 +249,16 @@ new Jacobian, until they are shorter than the tolerance. The map is not computed
 
 ### Scale of the problem
 
+- **Scales of the user.** The homotopy map adds `fun` to `x`, and the steps and errors are norms of
+  `(lam, x)`, so the curve and the control of the steps depend on the units. With `x_scale` and
+  `fun_scale`, everything is computed with `x / x_scale` and `fun / fun_scale`. Only `Homotopy` knows
+  the original variables, so all the kinds of Jacobian and both solvers work without changes. For
+  fixed points, `fun` has the scale of `x`. For curves, the size of `rho` does not matter, because
+  the equations are scaled in the linear algebra.
+
+  The scales are constant. Scales that follow the Jacobian, as `x_scale='jac'` of `least_squares`,
+  would change the curve along the way. `fun_scale` is not called `f_scale`, which has another
+  meaning in `least_squares`.
 - **Length of the steps.** In hompack, a step is not longer than `max(1, 0.1*sqrt(n))`, so 1000
   steps cannot reach a solution at a distance of 1100. Here, the default also allows 5% of the norm
   of the current point. This solves far more problems (1349 instead of 876, of 1500 random ones in
