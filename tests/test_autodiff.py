@@ -76,6 +76,13 @@ def coupled(xp, x):
     ]
 
 
+def winding(xp, x):
+    """See `problems._winding`."""
+    n = len(x)
+    sums = np.eye(n) + np.eye(n, k=1) + np.eye(n, k=-1)
+    return xp.exp(xp.cos(np.arange(1, n + 1) * (sums @ x)))
+
+
 def linear_curve(xp, lam, x):
     """Scalar curve `x = 1 + 2*lam`."""
     return x - (1.0 + 2.0 * lam)
@@ -105,6 +112,7 @@ FUNCTIONS: dict[str, Callable] = {
     "watson_10": watson,
     "coupled": coupled,
     "coupled_sparse": coupled,
+    "winding_sparse": winding,
     "linear_curve": linear_curve,
     "fold_mu9": fold(9.0),
     "fold_mu12": fold(12.0),
@@ -166,6 +174,24 @@ def test_derivatives(library, name, sparse):
     assert sp.issparse(jac) == sparse
     jac, expected = (m.toarray() if sp.issparse(m) else m for m in (jac, expected))
     assert_allclose(jac, expected, rtol=1e-12, atol=1e-14)
+
+
+def test_duplicates_in_the_pattern(library):
+    """An element that a pattern stores twice counts once."""
+    pattern = sp.csc_array((np.ones(3), ([0, 0, 1]), ([0, 2, 3])), shape=(2, 2))
+    sparsity = Sparsity(pattern, 2)
+    functions = differentiate(library[0], Kind.ROOT, lambda x: x**2, (), 2, sparsity)
+    jac = functions.jac(np.array([1.0, 2.0]))
+    assert_allclose(jac.toarray(), np.diag([2.0, 4.0]))
+
+
+@pytest.mark.parametrize("sparsity", [None, np.eye(2)])
+def test_integers(jax, sparsity):
+    """The function can return a constant array of integers."""
+    result = fixed_point(
+        lambda x: jax.numpy.array([1, 2]), np.zeros(2), jac="jax", jac_sparsity=sparsity
+    )
+    assert_allclose(result.x, [1.0, 2.0])
 
 
 @pytest.mark.parametrize("sparse", [False, True])

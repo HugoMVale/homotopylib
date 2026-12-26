@@ -245,3 +245,39 @@ def test_pattern_of_diagonals(offsets):
     matrix = np.zeros((n, n))
     matrix[sparsity.indices, sparsity.columns] = 1
     assert_array_equal(matrix, pattern.toarray())
+
+
+def test_pattern_is_not_modified():
+    """Sorting the pattern does not change the array of the user."""
+    pattern = sp.csc_array((np.ones(3), [1, 0, 1], [0, 2, 3]), shape=(2, 2))
+    Sparsity(pattern, 2)
+    assert_array_equal(pattern.indices, [1, 0, 1])
+
+
+def test_three_point_accuracy():
+    """The step of central differences balances both kinds of error."""
+
+    def fun(x):
+        return np.array([np.exp(x[0]), np.sin(x[1])])
+
+    x = np.array([0.7, 0.4])
+    jac = approximate_jacobian(fun, x, fun(x), "3-point")
+    assert_allclose(np.diag(jac), [np.exp(0.7), np.cos(0.4)], rtol=5e-10)
+
+
+def test_lam_is_not_negative():
+    """Central differences at the start of a dense curve are one-sided."""
+    lams = []
+
+    def rho(lam, x):
+        lams.append(lam)
+        return x - np.exp(lam) + 1
+
+    assert track_curve(rho, 0.0, jac="3-point").success
+    assert min(lams) >= 0
+
+
+def test_pattern_with_long_diagonals():
+    """The format allows elements to the right of the last column."""
+    pattern = sp.dia_array((np.zeros((2, 7)), [0, 1]), shape=(5, 5))
+    assert Sparsity(pattern, 5).indices.size == 5 + 4

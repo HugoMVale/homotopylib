@@ -402,21 +402,9 @@ class IterativeSolver:
         self, matrix: sp.csc_array, b: F64Array, guess: F64Array | None = None
     ) -> F64Array:
         """Solve a system."""
-        # `spilu` drops elements that are small, which must not depend on the units of the
-        # equations and of the unknowns. The size of a column only has a meaning if the
-        # equations have the same scale
-        matrix, first_row_size = _scale_rows(matrix)
-        size = np.maximum.reduceat(np.abs(matrix.data), matrix.indptr[:-1])
-        if size.min() <= 0:
-            raise SolveFailure(Status.RANK_LOSS)
-        columns = np.repeat(size, np.diff(matrix.indptr))
-        structure = (matrix.indices, matrix.indptr)
-        matrix = sp.csc_array((matrix.data / columns, *structure), shape=matrix.shape)
         scaled, row_size = _scale_rows(matrix)
         rows = sp.csr_array(scaled)
-        b = b / first_row_size / row_size
-        if guess is not None:
-            guess = guess * size
+        b = b / row_size
         is_step = guess is None
         limit = self._limit if is_step else self.MAX_LIMIT
         is_new = self._ilu is None
@@ -450,7 +438,7 @@ class IterativeSolver:
             # A new point of the curve
             needed = max(iterations, self._last_step)
             self._limit = min(max(self.MIN_LIMIT, 5 * needed), self.MAX_LIMIT)
-        return solution / size
+        return solution
 
     def _factorize(self, matrix: sp.csc_array) -> None:
         self._reference = None

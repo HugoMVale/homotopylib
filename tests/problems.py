@@ -142,6 +142,27 @@ def _bratu(m: int, dim: int) -> Problem:
     )
 
 
+def _winding() -> Problem:
+    """Return a problem like that of Watson, but with a tridiagonal Jacobian.
+
+    Its steps have very different lengths, and many of them are repeated.
+    """
+    n = 8
+    i = np.arange(1, n + 1)
+    sums: Any = sp.csr_array(
+        sp.diags_array([1.0, 1.0, 1.0], offsets=[-1, 0, 1], shape=(n, n))
+    )
+
+    def fun(x: F64Array) -> F64Array:
+        return np.exp(np.cos(i * (sums @ x)))
+
+    def jac(x: F64Array) -> sp.csr_array:
+        factor = -i * np.sin(i * (sums @ x)) * fun(x)
+        return sp.csr_array(sp.diags_array(factor) @ sums)
+
+    return Problem("winding_sparse", "fixed_point", fun, jac, np.zeros(n), sums)
+
+
 def _linear_curve() -> Problem:
     """Scalar curve `x = 1 + 2*lam`."""
     return Problem(
@@ -177,6 +198,7 @@ PROBLEMS: dict[str, Problem] = {
             sp.csr_array(coupled_jac(np.ones(8))),
             _COUPLED,
         ),
+        _winding(),
         _linear_curve(),
         _fold(10, mu=9.0, epsilon=0.2),
         _fold(10, mu=12.0, epsilon=0.2),

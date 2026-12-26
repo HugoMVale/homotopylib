@@ -1,0 +1,267 @@
+"""Tests of the settings, and of the length of the steps."""
+
+import inspect
+import warnings
+from typing import Any
+
+import numpy as np
+import pytest
+from numpy.testing import assert_allclose, assert_array_equal
+from problems import brown_f, brown_jac
+from scipy.optimize import OptimizeWarning
+
+from homotopylib import _solve, fixed_point, root, track_curve
+from homotopylib._homotopy import Kind
+from homotopylib._result import Status
+from homotopylib._tracker import Tracker
+
+FUNCTIONS = [root, fixed_point, track_curve]
+
+DEFAULTS = {
+    name: parameter.default
+    for name, parameter in inspect.signature(root).parameters.items()
+    if name.startswith(("min_", "max_", "track_")) or name in ("rtol", "atol", "maxiter")
+}
+
+
+def cubic(x):
+    """Scalar function with a root at 2."""
+    return x**3 - 8.0
+
+
+def cubic_jac(x):
+    """Jacobian of `cubic`."""
+    return np.diag(3 * x**2)
+
+
+def step_lengths(fun, x0, jac, **kwargs):
+    """Return the lengths of the steps of a solve, except the last."""
+    arc_lengths = [0.0]
+    result = root(
+        fun,
+        x0,
+        jac=jac,
+        callback=lambda step: arc_lengths.append(step.arc_length),
+        **kwargs,
+    )
+    assert result.success
+    return np.diff(arc_lengths)[:-1]
+
+
+# Settings
+
+
+def test_functions_have_the_same_defaults():
+    """The defaults of the settings are those of the documentation."""
+    expected = {
+        "rtol": 1e-10,
+        "atol": 1e-10,
+        "maxiter": 1000,
+        "track_rtol": None,
+        "track_atol": None,
+        "min_step": None,
+        "max_step": None,
+        "min_factor": 0.1,
+        "max_factor": 7.0,
+    }
+    for function in FUNCTIONS:
+        parameters = inspect.signature(function).parameters
+        assert {name: parameters[name].default for name in expected} == expected
+
+
+@pytest.mark.parametrize("function", FUNCTIONS)
+def test_every_argument_is_forwarded(function, monkeypatch):
+    """No argument of the public functions is lost or exchanged with another."""
+    received = {}
+    names = list(inspect.signature(_solve._solve).parameters)[1:]
+
+    def record(kind, *args, **kwargs):
+        received.update(zip(names, args, strict=False), **kwargs)
+
+    monkeypatch.setattr(_solve, "_solve", record)
+    parameters = list(inspect.signature(function).parameters)
+    values = {name: object() for name in parameters}
+    function(*[values.pop(name) for name in parameters[:3]], **values)
+    first = {id(received[name]) for name in ("fun", "x0", "args")}
+    assert len(first) == 3
+    for name, value in values.items():
+        assert received[name] is value, name
+
+
+def test_default_settings():
+    """The defaults that depend on the size of the problem."""
+    settings = _solve._validate_settings(Kind.ROOT, 400, **DEFAULTS)
+    assert settings.max_step == 2.0
+    assert settings.track_rtol == settings.track_atol == 0.5e-5
+    assert_allclose(settings.min_step, 24 * 2.2e-16, rtol=0.02)
+
+
+def test_increased_atol():
+    """Each tolerance is increased only as much as necessary."""
+    options = {"track_rtol": 1e-17, "track_atol": 0.0}
+    with pytest.warns(OptimizeWarning, match="increased"):
+        result = root(cubic, 0.0, jac=cubic_jac, rtol=3e-16, atol=1e-10, **options)
+    # The smallest useful tolerance of the points along the curve
+    assert_allclose((result.rtol, result.atol), (4 * 2.22e-16, 1e-10), rtol=1e-2)
+    with pytest.warns(OptimizeWarning, match="increased"):
+        result = root(
+            cubic, 0.0, jac=cubic_jac, atol=1e-30, track_rtol=1e-17, track_atol=1e-20
+        )
+    assert (result.rtol, result.atol) == (1e-10, 1e-20)
+
+
+@pytest.mark.parametrize(
+    ("fun", "jac", "n"), [(cubic, cubic_jac, 1), (brown_f, brown_jac, 5)]
+)
+def test_rtol_below_the_precision(fun, jac, n):
+    """Tolerances that are too small do not prevent the solution."""
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        result = root(fun, np.zeros(n), jac=jac, rtol=1e-17, atol=0.0)
+    assert result.success
+    assert result.rtol >= 2.2e-16
+
+
+# Length of the steps
+
+
+class Turning:
+    """Corrector of a curve that makes a sharp turn after the first step."""
+
+    def __init__(self):
+        self._calls = 0
+
+    def tangent(self, y, previous):
+        """Turn, except at the start."""
+        self._calls += 1
+        angle = 0.8 if self._calls > 1 else 0.0
+        return np.array([np.cos(angle), np.sin(angle)])
+
+    def correct_prediction(self, y, yp, z, rtol, atol, rebuild):
+        """Accept the prediction."""
+        return z
+
+    def distance_to_curve(self):
+        """Accept every point."""
+        return 0.0
+
+    def begin_final_search(self, y, yp):
+        """Do nothing."""
+
+    def correct(self, z, yp):
+        """Do not move."""
+        return np.zeros_like(z)
+
+    correct_at_end = None
+
+
+@pytest.mark.parametrize("min_factor", [0.1, 0.5])
+def test_min_factor(min_factor):
+    """After a sharp turn, the next step is not much shorter."""
+    options: dict[str, Any] = {
+        **DEFAULTS,
+        "track_rtol": 1e-14,
+        "track_atol": 1e-14,
+        "min_factor": min_factor,
+    }
+    settings = _solve._validate_settings(Kind.CURVE, 1, **options)
+    tracker = Tracker(Turning(), np.zeros(1), settings)  # pyrefly: ignore[bad-argument-type]
+    tracker._take_step()
+    assert_allclose(tracker._h / tracker._h_old, min_factor)
+
+
+def test_min_step():
+    """Steps that do not fail are not shorter than the minimum."""
+    options = {"track_rtol": 1e-12, "track_atol": 1e-12}
+    assert step_lengths(cubic, 0.0, cubic_jac, **options).min() < 0.1
+    lengths = step_lengths(cubic, 0.0, cubic_jac, min_step=0.2, **options)
+    # The corrected point can be closer than the predicted one
+    assert lengths.min() > 0.15
+
+
+def test_failed_steps_can_be_shorter_than_the_minimum():
+    """The step is reduced as much as necessary where the function is not defined."""
+
+    def fun(x):
+        return np.where(x > 0.3, np.nan, cubic(x))
+
+    result = root(fun, 0.0, jac=cubic_jac, min_step=0.05)
+    assert result.status == Status.NONFINITE
+    assert_allclose(result.x, 0.3, atol=1e-6)
+
+
+def test_max_step_of_large_problems():
+    """The default maximum step grows with the number of unknowns."""
+    n = 400
+    lengths = step_lengths(lambda x: x - 1.0, np.zeros(n), lambda x: np.eye(n))
+    assert_allclose(lengths.max(), 2.0, rtol=0.05)
+
+
+def test_steps_along_a_straight_line():
+    """Without curvature, the steps have a length that depends on the tolerances."""
+    lengths = step_lengths(
+        lambda x: x - 100, np.zeros(1), lambda x: np.eye(1), max_step=1.0, max_factor=1e3
+    )
+    assert_allclose(lengths[3:], 1.0, rtol=1e-6)
+
+    # The formula for the ideal length, with the smallest curvature
+    max_step, track_tol = 1e3, 1e-14
+    lengths = step_lengths(
+        lambda x: x - 1e4,
+        np.zeros(1),
+        lambda x: np.eye(1),
+        max_step=max_step,
+        track_rtol=track_tol,
+        track_atol=track_tol,
+    )
+    tolerance = track_tol * (1 + lengths[:-1].sum())
+    error = max_step * (tolerance / max_step) ** 0.25
+    assert_allclose(lengths[-1], np.sqrt(2 * error / (0.01 / max_step)), rtol=0.02)
+
+
+def test_curve_is_lost_at_once():
+    """The solve ends at the first point with a negative `lam`."""
+    lams = []
+    result = track_curve(
+        lambda lam, x: lam - x + 2 * x**2,
+        0.0,
+        jac=lambda lam, x: (1.0, 4 * x - 1.0),
+        max_step=0.05,
+        callback=lambda step: lams.append(step.lam),
+    )
+    assert result.status == Status.LOST_CURVE
+    assert all(lam >= 0 for lam in lams[:-1])
+    assert lams[-1] < 0
+
+
+def test_rank_loss_ends_the_solve():
+    """A smaller step is not tried if the Jacobian is singular everywhere."""
+    result = track_curve(
+        lambda lam, x: x, 0.0, jac=lambda lam, x: (1.0, 1.0) if lam == 0 else (0.0, 0.0)
+    )
+    assert result.status == Status.RANK_LOSS
+    assert result.nfev <= 10
+
+
+def test_callback_can_modify_the_point():
+    """The callback gets copies."""
+
+    def callback(step):
+        step.x[:] = np.nan
+
+    expected = root(cubic, 0.0, jac=cubic_jac)
+    result = root(cubic, 0.0, jac=cubic_jac, callback=callback)
+    assert_array_equal(result.x, expected.x)
+
+
+def test_x0_can_change_during_the_solve():
+    """The starting point is copied before the function is called."""
+    x0 = np.zeros(2)
+
+    def fun(x):
+        x0[:] = 5.0
+        return x**3 + x - 3
+
+    result = root(fun, x0)
+    expected = root(lambda x: x**3 + x - 3, np.zeros(2))
+    assert_array_equal(result.x, expected.x)

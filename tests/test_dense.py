@@ -1,5 +1,6 @@
 """Tests of the solver with dense Jacobians."""
 
+import dataclasses
 import itertools
 import json
 import threading
@@ -17,8 +18,9 @@ import homotopylib
 from homotopylib import fixed_point, root, track_curve
 from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind
+from homotopylib._numerics import is_finite
 from homotopylib._result import MESSAGES, SolveFailure, Status
-from homotopylib._tracker import Settings, Tracker
+from homotopylib._tracker import Settings, Tracker, _interpolate_end
 
 REFERENCE = json.loads((Path(__file__).parent / "reference" / "hompack.json").read_text())
 DENSE = [problem for problem in PROBLEMS.values() if problem.sparsity is None]
@@ -293,6 +295,18 @@ def test_estimates_of_the_end_point(points, estimate):
     assert_allclose(corrector.estimates[1], estimate)
 
 
+def test_last_point_on_the_other_side():
+    """The bracket uses the last point on the other side, not the first one."""
+    # The second estimate goes to (0.92, 8), on the same side as (0.9, 3). The secant goes
+    # too far, and the last point on the other side is (1.2, 0)
+    estimate = (1.0, 8 - 8 * 0.08 / 0.28)
+    points = [(0.9, 3.0), (0.92, 8.0), estimate, estimate]
+    corrector = ScriptedCorrector(points)
+    tracker = Tracker(corrector, np.zeros(1), SCRIPTED_SETTINGS)
+    assert tracker.run() is Status.SUCCESS
+    assert_allclose(corrector.estimates[2], estimate)
+
+
 def test_end_point_failure():
     """The solve fails if the corrector keeps moving the end point."""
     corrector = ScriptedCorrector((1.0, float(i)) for i in itertools.count(1))
@@ -306,6 +320,117 @@ def noisy_cubic(noise):
     """Return `cubic` with random errors."""
     rng = np.random.default_rng(0)
     return lambda x: cubic(x) + rng.uniform(-noise, noise)
+
+
+class FinalCorrector(ScriptedCorrector):
+    """Corrector that makes given steps at `lam = 1`."""
+
+    def __init__(self, steps):
+        super().__init__(itertools.repeat((1.0, 0.0)))
+        self._steps = itertools.chain(steps, itertools.repeat(1e3))
+        self.points = []
+
+    def correct_at_end(self, z):
+        """Make the next step, or a long one if there are no more."""
+        step = next(self._steps)
+        self.points.append(z[1] + step)
+        return np.array([0.0, step])
+
+
+def run_final_corrections(steps, **settings):
+    """Return the outcome with given steps at `lam = 1`."""
+    tracker = Tracker(
+        FinalCorrector(steps),
+        np.zeros(1),
+        dataclasses.replace(SCRIPTED_SETTINGS, **settings),
+    )
+    return tracker, tracker.run()
+
+
+def test_last_corrections_that_converge():
+    """The steps can increase once, and the last one must be short."""
+    tracker, status = run_final_corrections([1e-3, 1e-6, 1e-5, 1e-12])
+    assert status is Status.SUCCESS
+    assert_allclose(tracker.y, [1.0, 1e-3 + 1.1e-5 + 1e-12], rtol=1e-12)
+    assert (tracker.rtol, tracker.atol) == (1e-10, 1e-10)
+
+
+def test_last_corrections_that_stagnate():
+    """The best point is returned, and the longest step after it is its error."""
+    tracker, status = run_final_corrections([1e-3, 1e-7, 3e-7, 2e-7])
+    assert status is Status.SUCCESS
+    assert_allclose(tracker.y, [1.0, 1e-3 + 1e-7], rtol=1e-12)
+    assert_allclose((tracker.rtol, tracker.atol), 3e-7, rtol=2e-3)
+
+
+def test_last_corrections_that_are_not_accurate():
+    """The solution must be at least as accurate as the curve."""
+    for steps in ([1e-3, 1e-7, 1e-4, 1e-7], [1e-3, 1e-4, 1e-3, 1e-3]):
+        _, status = run_final_corrections(steps * 100)
+        assert status is Status.CORRECTOR_FAILED
+
+
+class DistantSolution(ScriptedCorrector):
+    """Corrector that always finds the same solution at `lam = 1`."""
+
+    def __init__(self, solution):
+        super().__init__(itertools.repeat((1.0, 0.0)))
+        self._solution = solution
+
+    def correct_at_end(self, z):
+        """Go to the solution."""
+        return np.array([0.0, self._solution - z[1]])
+
+
+@pytest.mark.parametrize("any_solution", [False, True])
+@pytest.mark.parametrize("solution", [0.3, 10.0])
+def test_distance_to_the_last_solution(solution, any_solution):
+    """A solution farther than the last step, 0.4, can be on another curve."""
+    settings = dataclasses.replace(SCRIPTED_SETTINGS, any_solution=any_solution)
+    tracker = Tracker(DistantSolution(solution), np.zeros(1), settings)
+    status = tracker.run()
+    if any_solution or solution < 0.4:
+        assert status is Status.SUCCESS
+        assert_allclose(tracker.y, [1.0, solution])
+    else:
+        assert status is Status.CORRECTOR_FAILED
+
+
+class Rejected(ScriptedCorrector):
+    """Corrector whose points are only good if the steps are short."""
+
+    def __init__(self, reason):
+        super().__init__(itertools.repeat((1.0, 0.0)))
+        self._reason = reason
+        self._length = 0.0
+
+    def correct_prediction(self, y, yp, z, rtol, atol, rebuild):
+        """Move the prediction sideways if the step is long."""
+        self._length = np.linalg.norm(z - y)
+        is_far = self._reason == "direction" and self._length > 0.05
+        return z + (np.array([0.0, 2 * self._length]) if is_far else 0.0)
+
+    def distance_to_curve(self):
+        """Return a distance above the tolerance if the step is long."""
+        # The largest one is about 10 times 5e-6*(norm(y) + 1)
+        is_far = self._reason == "distance" and self._length > 0.05
+        return 2e-4 if is_far else 2e-5
+
+
+@pytest.mark.parametrize("reason", ["direction", "distance"])
+def test_points_that_are_not_on_the_curve(reason):
+    """Steps are shortened until the new point is ahead, and on the curve."""
+    points = []
+
+    def report(tracker):
+        points.append(tracker.y)
+        return False
+
+    tracker = Tracker(Rejected(reason), np.zeros(1), SCRIPTED_SETTINGS, report)
+    assert tracker.run() is Status.SUCCESS
+    assert len(points) > 10
+    assert np.linalg.norm(np.diff(points, axis=0), axis=1).max() <= 0.05
+    assert_allclose([point[1] for point in points], 0.0)
 
 
 def test_noisy_function():
@@ -737,3 +862,129 @@ def test_threads():
     for n, result in results.items():
         assert_array_equal(result.x, root(brown_f, np.zeros(n), jac=brown_jac).x)
     assert len(results) == 8
+
+
+# Details
+
+
+@pytest.mark.parametrize("n", [2, 6])
+def test_nearly_singular_jacobian(n):
+    """An equation that depends on others is detected in spite of rounding errors."""
+    matrix = np.random.default_rng(3).normal(size=(n, n + 1))
+    matrix[-1] = matrix[:-1].sum(axis=0) / 3
+    homotopy = Homotopy(
+        Kind.CURVE,
+        lambda lam, x: x,
+        lambda lam, x: (matrix[:, 0], matrix[:, 1:]),
+        np.zeros(n),
+    )
+    previous = np.zeros(n + 1)
+    previous[0] = 1.0
+    with pytest.raises(SolveFailure) as failure:
+        DenseCorrector(homotopy).tangent(np.zeros(n + 1), previous)
+    assert failure.value.status is Status.RANK_LOSS
+
+
+def test_singular_triangular_factor():
+    """A zero pivot after an update is a loss of rank, not infinite numbers."""
+    homotopy = Homotopy(Kind.CURVE, lambda lam, x: x - lam, lambda lam, x: (-1, 1), ZERO)
+    corrector = DenseCorrector(homotopy)
+    corrector._r = np.zeros((2, 2))
+    corrector._q = np.eye(2)
+    with pytest.raises(SolveFailure) as failure:
+        corrector._solve(np.ones(2))
+    assert failure.value.status is Status.RANK_LOSS
+
+
+def test_curves_get_copies_of_x():
+    """`rho` can modify `x`."""
+
+    def rho(lam, x):
+        value = x**3 + x - lam
+        x[:] = np.nan
+        return value
+
+    def jac(lam, x):
+        return -np.ones(2), np.diag(3 * x**2 + 1)
+
+    result = track_curve(rho, np.zeros(2), jac=jac)
+    assert_allclose(result.x, 0.6823278038280193)
+
+
+def test_reused_array_with_another_shape():
+    """The value is copied, also if its shape has to change."""
+    out = np.empty((1, 1))
+
+    def fun(x):
+        out[0, 0] = cubic(x[0])
+        return out
+
+    result, expected = root(fun, 0.0), root(cubic, 0.0)
+    assert (result.x, result.nfev) == (expected.x, expected.nfev)
+
+
+@pytest.mark.parametrize("bad", ["rho", "drho_dlam", "drho_dx"])
+@pytest.mark.parametrize("sparse", [False, True])
+def test_nonfinite_curves(bad, sparse):
+    """The solve ends where any of the values or derivatives becomes NaN."""
+
+    def factor(name, lam):
+        return np.nan if name == bad and lam > 0.3 else 1.0
+
+    def jac(lam, x):
+        drho_dx = np.eye(2) * factor("drho_dx", lam)
+        drho_dlam = -np.ones(2) * factor("drho_dlam", lam)
+        return drho_dlam, sp.csc_array(drho_dx) if sparse else drho_dx
+
+    result = track_curve(
+        lambda lam, x: (x - lam) * factor("rho", lam), np.zeros(2), jac=jac
+    )
+    assert result.status == Status.NONFINITE
+    assert_allclose(result.lam, 0.3, atol=1e-6)
+
+
+def test_interpolation_that_ends_at_one():
+    """Rounding errors at the end of the interval do not matter."""
+    rng = np.random.default_rng(0)
+    for _ in range(1000):
+        start, *slopes = rng.uniform([0, 0.2, 0.2], 1)
+        length = (1 - start) * rng.uniform(1, 3)
+        s = _interpolate_end(
+            np.array([start, 0.0]),
+            np.array([slopes[0], 0.0]),
+            np.array([1.0, 0.0]),
+            np.array([slopes[1], 0.0]),
+            length,
+            1e-10,
+            1e-10,
+        )
+        assert 0 <= s <= length
+
+
+def test_norm_that_overflows():
+    """Large numbers are finite, even if their norm is not."""
+    assert is_finite(np.full(4, 1.5e308))
+    assert not is_finite(np.array([1.0, np.inf]))
+
+
+def test_distance_to_the_curve():
+    """The distance is that along the normal, in any units of the map."""
+    homotopy = Homotopy(
+        Kind.CURVE, lambda lam, x: 1e6 * (x - lam), lambda lam, x: (-1e6, 1e6), ZERO
+    )
+    corrector = DenseCorrector(homotopy)
+    corrector.tangent(np.array([1.0, 3.0]), np.array([1.0, 0.0]))
+    assert_allclose(corrector.distance_to_curve(), np.sqrt(2))
+
+
+@pytest.mark.parametrize("kind", Kind)
+def test_values_must_be_finite(kind):
+    """The map is not used if it is not finite."""
+
+    def fun(*args):
+        return np.nan * args[-1]
+
+    homotopy = Homotopy(kind, fun, "2-point", np.ones(1))
+    with pytest.raises(SolveFailure) as failure:
+        homotopy.value(np.array([0.5, 1.0]))
+    assert failure.value.status is Status.NONFINITE
