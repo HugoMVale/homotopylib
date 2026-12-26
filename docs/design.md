@@ -188,9 +188,8 @@ the augmented matrix after:
 
 - ordering it with the reverse Cuthill-McKee method, which suits incomplete factors better than the
   minimum-degree order of the direct solver;
-- scaling its rows, *its columns*, and its rows again. The size of a column has no meaning until the
-  equations have the same scale. Without the latter, elements that matter would be dropped if the
-  unknowns have different units. ILU(0) does not have this problem.
+- scaling its rows, so that the units of the equations do not matter. Scaling the columns too brings
+  nothing, because `spilu` compares elements with others of the same column.
 
 The factorization is reused for the next matrices until the iterations increase by about half. A
 typical solve needs 4 factorizations instead of 35.

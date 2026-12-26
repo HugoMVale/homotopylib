@@ -13,6 +13,7 @@ from scipy.sparse.linalg import gmres, spilu, splu
 
 import homotopylib
 from homotopylib import fixed_point, root, track_curve
+from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind, Linearization
 from homotopylib._numdiff import METHODS, Sparsity
 from homotopylib._result import SolveFailure, Status
@@ -466,7 +467,7 @@ def test_no_fill_in_from_the_added_row(fill):
 
 def test_no_fill_in_if_rank_is_lost(fill):
     """The factorization with full pivoting is sparse too."""
-    n = 2000
+    n = 10000
     ends = np.zeros(n)
     ends[[0, -1]] = 1
     # The sum of each row is zero
@@ -763,16 +764,19 @@ def test_limit_with_large_restart(monkeypatch):
 
 def test_more_accurate_factorizations(monkeypatch):
     """The factorization changes after repeated failures, and then the solve fails."""
-    options = []
+    options, limits = [], []
 
     def record(*args, drop_tol, fill_factor, **kwargs):
         options.append((drop_tol, fill_factor))
         return spilu(*args, drop_tol=drop_tol, fill_factor=fill_factor, **kwargs)
 
     monkeypatch.setattr("homotopylib._sparse.spilu", record)
-    monkeypatch.setattr(
-        IterativeSolver, "_iterate", lambda self, matrix, b, guess, limit: (None, limit)
-    )
+
+    def fail(self, matrix, b, guess, limit):
+        limits.append(limit)
+        return None, limit
+
+    monkeypatch.setattr(IterativeSolver, "_iterate", fail)
     solver = IterativeSolver(drop_tol=0.1, fill_factor=3)
     matrix, x = random_system(20)
     failures = 0
@@ -785,6 +789,7 @@ def test_more_accurate_factorizations(monkeypatch):
         failures += 1
     # Limits of 100, 200, 400, 800 and 1000 iterations for each factorization
     assert failures == 4 * 5
+    assert list(dict.fromkeys(limits)) == [100, 200, 400, 800, 1000]
     expected = [(0.1, 3), (0.01, 6), (0.001, 12), (0.0001, 24)]
     assert_allclose(list(dict.fromkeys(options)), expected)
 
@@ -868,3 +873,203 @@ def test_orders_are_permutations(find_order):
         rows, columns = np.nonzero(rng.random((60, 60)) < density)
         order = find_order(60, rows, columns)
         assert_array_equal(np.sort(order), np.arange(60))
+
+
+# Details
+
+
+@pytest.mark.parametrize("name", ["indices", "indptr"])
+def test_pattern_changed_in_place(name):
+    """A pattern is compared with a copy of the previous one."""
+    matrix = sp.csc_array(np.eye(3) + np.eye(3, k=1))
+    pattern = AugmentedPattern(matrix, minimum_degree_order)
+    assert pattern.matches(matrix)
+    getattr(matrix, name)[1] += 1
+    assert not pattern.matches(matrix)
+
+
+def test_ill_conditioned_matrix_is_not_singular():
+    """A condition number of 1e12 is acceptable."""
+    rng = np.random.default_rng(0)
+    left, right = (np.linalg.qr(rng.normal(size=(8, 8)))[0] for _ in range(2))
+    matrix = sp.csc_array(left * np.logspace(0, -12, 8) @ right)
+    solution = LinearSystem(matrix).solve(np.ones(8))
+    assert_allclose(matrix @ solution, 1.0, rtol=1e-3)
+
+
+def test_repeated_row_is_singular():
+    """Rows that are equal except for rounding errors are detected."""
+    matrix = np.random.default_rng(1).normal(size=(6, 6))
+    matrix[5] = 3 * matrix[4] / 3
+    with pytest.raises(SolveFailure) as failure:
+        LinearSystem(sp.csc_array(matrix))
+    assert failure.value.status is Status.RANK_LOSS
+
+
+def test_order_reduces_the_bandwidth():
+    """The order for the iterative solver recovers a tridiagonal matrix."""
+    shuffle = np.random.default_rng(0).permutation(100)
+    dense = laplacian(100, 1).toarray()[np.ix_(shuffle, shuffle)]
+    order = bandwidth_order(100, *np.nonzero(dense))
+    rows, columns = np.nonzero(dense[np.ix_(order, order)])
+    assert np.abs(rows - columns).max() <= 2
+
+
+def test_limit_is_enforced(monkeypatch):
+    """GMRES stops at the limit of iterations."""
+    results = []
+    iterate = IterativeSolver._iterate
+
+    def record(self, *args):
+        results.append(iterate(self, *args))
+        return results[-1]
+
+    monkeypatch.setattr(IterativeSolver, "_iterate", record)
+    matrix = sp.csc_array(laplacian(300, 1) - 0.5 * sp.eye_array(300))
+    solver = IterativeSolver(drop_tol=1.0, fill_factor=1.0, restart=20)
+    with pytest.raises(SolveFailure) as failure:
+        solver.solve(matrix, np.random.default_rng(0).normal(size=300))
+    assert failure.value.status is Status.LINEAR_FAILED
+    assert results == [(None, 100)]
+
+
+def test_limit_depends_on_the_corrector(monkeypatch):
+    """The iterations needed at a point include those of its corrector steps."""
+    limits = []
+
+    def record(self, matrix, b, guess, limit):
+        limits.append(limit)
+        return b, 80 if guess is None else 5
+
+    monkeypatch.setattr(IterativeSolver, "_iterate", record)
+    solver, matrix, b = IterativeSolver(), sp.csc_array(np.eye(3)), np.ones(3)
+    solver.solve(matrix, b)
+    solver.solve(matrix, b, b)
+    solver.solve(matrix, b)
+    assert limits == [100, IterativeSolver.MAX_LIMIT, 400]
+
+
+def test_orientation_of_the_second_attempt():
+    """The tangent keeps its direction if it is found with another vector."""
+
+    class FailsOnce(DirectSolver):
+        failed = False
+
+        def solve(self, matrix, b, guess=None):
+            if not self.failed:
+                self.failed = True
+                raise SolveFailure(Status.LINEAR_FAILED)
+            return super().solve(matrix, b, guess)
+
+    homotopy = Homotopy(
+        Kind.CURVE,
+        lambda lam, x: x - lam,
+        lambda lam, x: (-np.ones(2), sp.csr_array(np.eye(2))),
+        np.zeros(2),
+    )
+    previous = -np.ones(3) / np.sqrt(3)
+    corrector = SparseCorrector(homotopy, FailsOnce())
+    assert_allclose(corrector.tangent(np.zeros(3), previous), previous)
+
+
+def test_guess_reduces_the_iterations(monkeypatch):
+    """The previous tangent is used, in the right order."""
+    iterations = []
+    iterate = IterativeSolver._iterate
+
+    def record(self, *args):
+        solution, count = iterate(self, *args)
+        iterations.append(count)
+        return solution, count
+
+    monkeypatch.setattr(IterativeSolver, "_iterate", record)
+    n = 144
+    rng = np.random.default_rng(0)
+    shuffle = rng.permutation(n)
+    matrix = sp.csr_array(laplacian(12, 2).toarray()[np.ix_(shuffle, shuffle)])
+    b = rng.normal(size=n)
+    homotopy = Homotopy(
+        Kind.CURVE,
+        lambda lam, x: matrix @ x - lam * b,
+        lambda lam, x: (-b, matrix),
+        np.zeros(n),
+    )
+    corrector = SparseCorrector(homotopy, IterativeSolver())
+    start = np.zeros(n + 1)
+    first = start.copy()
+    first[0] = 1.0
+    tangent = corrector.tangent(start, first)
+    corrector.tangent(start, tangent)
+    assert iterations[0] > 5
+    assert iterations[1] <= 2
+
+
+def test_preconditioner_with_units_of_the_unknowns():
+    """The elements that `spilu` drops do not depend on the units of the unknowns."""
+    matrix = laplacian(14, 3)
+    n = matrix.shape[0]
+    rng = np.random.default_rng(6)
+    units = 10.0 ** rng.integers(-6, 7, size=n)
+    x = rng.normal(size=n)
+    scaled = sp.csc_array(matrix @ sp.diags_array(units))
+    solver = IterativeSolver()
+    solution = solver.solve(scaled, matrix @ x)
+    assert_allclose(solution * units, x, atol=0.05)
+    assert solver._last_step < 30
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_step_at_the_end_does_not_depend_on_lam(sparse):
+    """Large derivatives with respect to `lam` do not affect the step at `lam = 1`."""
+    n = 5
+    rng = np.random.default_rng(0)
+    matrix = rng.normal(size=(n, n)) + 3 * np.eye(n)
+    drho_dlam, b = 1e18 * rng.normal(size=n), rng.normal(size=n)
+
+    def jac(lam, x):
+        return drho_dlam, sp.csc_array(matrix) if sparse else matrix
+
+    homotopy = Homotopy(Kind.CURVE, lambda lam, x: matrix @ x - b, jac, np.zeros(n))
+    corrector: Any = (
+        SparseCorrector(homotopy, DirectSolver()) if sparse else DenseCorrector(homotopy)
+    )
+    step = corrector.correct_at_end(np.append(1.0, np.zeros(n)))
+    assert step[0] == 0
+    assert_allclose(step[1:], np.linalg.solve(matrix, b), rtol=1e-12)
+
+
+def test_unavoidable_failure_at_the_end(monkeypatch):
+    """The last step is not repeated if the linear solver has given up."""
+    calls = []
+
+    def fail(self, z):
+        calls.append(z)
+        raise SolveFailure(Status.LINEAR_FAILED, avoidable=False)
+
+    monkeypatch.setattr(SparseCorrector, "correct_at_end", fail)
+    problem = PROBLEMS["bratu_2d"]
+    result = solve(problem, jac=problem.jac)
+    assert result.status == Status.LINEAR_FAILED
+    assert len(calls) == 1
+
+
+def test_factorization_is_not_reused_for_another_pattern():
+    """What the linear solver keeps is discarded when the pattern changes."""
+    n = 10
+    tridiagonal = sp.csc_array(laplacian(n, 1))
+    matrices = [tridiagonal, tridiagonal, sp.csc_array(2 * np.eye(n))]
+    homotopy = Homotopy(
+        Kind.CURVE,
+        lambda lam, x: x,
+        lambda lam, x: (np.ones(n), matrices.pop(0)),
+        np.zeros(n),
+    )
+    solver = IterativeSolver()
+    corrector = SparseCorrector(homotopy, solver)
+    y = np.append(1.0, np.zeros(n))
+    factorizations = []
+    for _ in range(3):
+        corrector.correct(y, y)
+        factorizations.append(solver._ilu)
+    assert factorizations[0] is factorizations[1]
+    assert factorizations[1] is not factorizations[2]

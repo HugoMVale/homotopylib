@@ -4,7 +4,7 @@ This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
 **Current state:** the milestones are done. The findings of the independent review are being
-fixed; R4 is in review.
+fixed; R5 is in review.
 
 ## How it works
 
@@ -27,8 +27,8 @@ fixed; R4 is in review.
 | R1 Correct results | M7 | done |
 | R2 Sparse solvers | R1 | done |
 | R3 Robustness | R2 | done |
-| R4 Scaling | R3 | in review |
-| R5 Tests and CI | R4 | |
+| R4 Scaling | R3 | done |
+| R5 Tests and CI | R4 | in review |
 | R6 Documentation | R5 | |
 
 ## M0 Design and plan
@@ -140,7 +140,7 @@ correctly fails, and the steps are still those of hompack on the reference probl
 ### R2 Sparse solvers
 
 - [x] Direct solver: no fill-in from the added row
-- [x] Iterative solver: scale rows, columns, and rows again
+- [x] Iterative solver: scale the rows first (R5: only the rows)
 - [x] Iterative solver: more accurate preconditioner if it does not converge, and limit of the total
   work
 - [x] Limit of GMRES iterations with a large `restart`
@@ -170,8 +170,11 @@ natural units, for every kind of Jacobian and both linear solvers.
 
 ### R5 Tests and CI
 
-- [ ] Tests for the gaps found with mutations
-- [ ] CI with the newest versions of the dependencies
+- [x] Tests for the gaps found with mutations, also in the code of R1 to R4
+- [x] Reference problem for the sparse solver whose steps have different lengths
+- [x] CI with the newest versions of the dependencies, also every week
+
+**Done when** the bugs that are still not detected, when planted, do not change results.
 
 ### R6 Documentation
 
@@ -201,7 +204,6 @@ natural units, for every kind of Jacobian and both linear solvers.
 | 2026-12-25 | GMRES is included before 0.1 (changes Q4) | Hugo; a prototype solved Bratu 3D 15 times faster than the direct solver |
 | 2026-12-25 | The iterative solver uses the reverse Cuthill-McKee order, and reuses the preconditioner | About 3 times faster than the first prototype in three dimensions |
 | 2026-12-25 | The order for the direct solver is found with an incomplete factorization | The order is the same, and 4 s are saved for a 3D problem with 27,000 unknowns |
-| 2026-12-25 | The iterative solver scales the unknowns too | Otherwise `spilu` drops elements that matter if the unknowns have different units |
 | 2026-12-25 | `linear_solver_options` exposes `drop_tol`, `fill_factor` and `restart` | Hugo: expert users may need to tune them; the name follows `tr_options` of SciPy |
 | 2026-12-25 | Sphinx instead of MkDocs | It renders docstrings in the style of SciPy |
 | 2026-12-26 | Flaws of hompack are fixed, not repeated | Hugo |
@@ -215,3 +217,4 @@ natural units, for every kind of Jacobian and both linear solvers.
 | 2026-12-26 | `x_scale` and `fun_scale` are included before 0.1 | Hugo; mixed units were the main cause of failure in random tests |
 | 2026-12-26 | The name is `fun_scale`, not `f_scale` | `f_scale` has another meaning in `least_squares` |
 | 2026-12-26 | `track_curve` has no `fun_scale` | The size of `rho` does not change the curve |
+| 2026-12-26 | The iterative solver scales only the rows | Scaling the columns too made no difference to the problems solved, and took 18% more iterations |
