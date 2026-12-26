@@ -219,13 +219,16 @@ exposed: the step-size control and the ordering depend on them.
 
 ### Verification of points and solutions
 
-The steps along the curve are those of hompack. These checks are not in hompack, which can
+The steps along the curve are those of hompack, except for their maximum length (see below). These
+checks are not in hompack, which can
 report success at a wrong point ([hompack#3](https://github.com/HugoMVale/hompack/issues/3)).
 
 **Points of the curve.** A step is repeated with half the size if
 
 - the line to the new point makes more than 60 degrees with the tangent. The tangent may turn
   by 60 degrees at most in a step, so the curve cannot reach such a point;
+- `lam` becomes negative, unless it was decreasing before and after the step. Otherwise the step was
+  too long, which happens if the function returns large numbers;
 - the new point is farther from the curve than 10 times the tolerance (dense solver only). The
   corrector stops when its steps are short, but they come from an approximate Jacobian. The new
   Jacobian for the tangent gives the true distance at almost no cost.
@@ -242,6 +245,19 @@ new Jacobian, until they are shorter than the tolerance. The map is not computed
   thus always on the curve.
 - For `track_curve`, the solution must be closer than the length of the last step, so that it is
   on the same curve. For the others, any solution is good.
+
+### Scale of the problem
+
+- **Length of the steps.** In hompack, a step is not longer than `max(1, 0.1*sqrt(n))`, so 1000
+  steps cannot reach a solution at a distance of 1100. Here, the default also allows 5% of the norm
+  of the current point. This solves far more problems (1349 instead of 876, of 1500 random ones in
+  different units), with a quarter of the steps. With 10%, more turns of winding curves were jumped
+  over. An explicit `max_step` is absolute, and gives the steps of hompack if it is
+  `max(1, 0.1*sqrt(n))`.
+- **Units.** The rows of the dense matrix are divided by their largest element, as those of the
+  sparse one. Pivots are compared with the size of their column to detect a loss of rank.
+- **Smallest step.** It is relative to the size of `x` too, because a shorter one would not change
+  very large unknowns.
 
 ## 6. Code structure
 

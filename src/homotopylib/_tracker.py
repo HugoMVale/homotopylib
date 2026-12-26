@@ -78,6 +78,10 @@ class Settings:
     maxiter: int
     min_step: float
     max_step: float
+    max_relative_step: float
+    """Longest step relative to the norm of the current point, if above `max_step`."""
+    usual_max_step: float
+    """Longest step along a curve with unknowns of the order of one."""
     min_factor: float
     max_factor: float
     any_solution: bool
@@ -162,8 +166,14 @@ class Tracker:
 
     @property
     def _min_h(self) -> float:
-        """Smallest meaningful step at the current arc length."""
-        return 4 * EPS * (1 + self.arc_length)
+        """Smallest meaningful step at the current point."""
+        return 4 * EPS * (1 + self.arc_length + norm(self.y))
+
+    @property
+    def _max_h(self) -> float:
+        """Longest step allowed at the current point."""
+        settings = self._settings
+        return max(settings.max_step, settings.max_relative_step * norm(self.y))
 
     def _ensure_possible_step(self) -> None:
         """Increase the step size and the tolerances that roundoff makes meaningless."""
@@ -181,7 +191,7 @@ class Tracker:
         first = self.nit == 0
         if first:
             self._yp = self._corrector.tangent(self.y, self._yp)
-            self._h = min(max(self._h, settings.min_step), settings.max_step)
+            self._h = min(max(self._h, settings.min_step), self._max_h)
 
         y, yp, h_old = self.y, self._yp, self._h_old
         h_failed = math.inf
@@ -204,17 +214,18 @@ class Tracker:
         self.nit += 1
 
         # Size of the next step, from the ideal error of the predictor and an estimate of
-        # the curvature
+        # the curvature. Both depend on the scale of the curve, judged by the longest step
+        scale = max(1.0, self._max_h / settings.usual_max_step)
         tolerance = self._track_atol + self._track_rtol * norm(self.y)
-        error = min(length / 2, tolerance**0.25)
+        error = min(length / 2, scale * (tolerance / scale) ** 0.25)
         curvature_old = self._curvature
         turn = math.acos(min(cos_turn, 1))
         self._curvature = curvature = 2 * math.sin(turn / 2) / length
         if not first:
             curvature += length / (length + h_old) * (curvature - curvature_old)
-        h = math.sqrt(2 * error / max(curvature, _MIN_CURVATURE))
+        h = math.sqrt(2 * error / max(curvature, _MIN_CURVATURE / scale))
         h = max(h, settings.min_factor * length, settings.min_step)
-        self._h = min(h, settings.max_factor * length, settings.max_step, h_failed)
+        self._h = min(h, settings.max_factor * length, self._max_h, h_failed)
 
     def _try_step(
         self, z: F64Array, rebuild: bool
@@ -238,8 +249,12 @@ class Tracker:
                 yp = self._corrector.tangent(corrected, self._yp)
                 cos_turn = float(yp @ self._yp)
                 max_distance = _MAX_DISTANCE * (rtol * norm(corrected) + atol)
+                # The curve can only cross `lam = 0` if `lam` was decreasing. Otherwise,
+                # the step was too long, and a shorter one will not cross it
+                is_possible = corrected[0] >= 0 or (self._yp[0] < 0 and yp[0] < 0)
                 if (
-                    cos_turn >= _MIN_COS_TURN
+                    is_possible
+                    and cos_turn >= _MIN_COS_TURN
                     and self._corrector.distance_to_curve() <= max_distance
                 ):
                     end = None
