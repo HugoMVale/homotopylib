@@ -9,7 +9,7 @@ import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
 from problems import PROBLEMS, assert_same_evaluations, laplacian
-from scipy.sparse.linalg import gmres, spilu
+from scipy.sparse.linalg import gmres, spilu, splu
 
 import homotopylib
 from homotopylib import fixed_point, root, track_curve
@@ -436,6 +436,49 @@ def test_inaccurate_solution_is_rejected(monkeypatch):
     assert system._full_pivoting
 
 
+@pytest.fixture
+def fill(monkeypatch):
+    """List with the fill-in of every complete factorization."""
+    ratios = []
+
+    def record(matrix, **kwargs):
+        factors = splu(matrix, **kwargs)
+        ratios.append(factors.nnz / matrix.nnz)
+        return factors
+
+    monkeypatch.setattr("homotopylib._sparse.splu", record)
+    return ratios
+
+
+def test_no_fill_in_from_the_added_row(fill):
+    """The factors of a problem in one dimension are sparse."""
+    n = 5000
+    matrix = laplacian(n, 1) * (n + 1.0) ** 2
+
+    def fun(x):
+        return matrix @ x - 3 * np.exp(x)
+
+    result = root(fun, np.zeros(n), jac=lambda x: matrix - sp.diags_array(3 * np.exp(x)))
+    assert result.success
+    assert max(fill) < 3
+
+
+def test_no_fill_in_if_rank_is_lost(fill):
+    """The factorization with full pivoting is sparse too."""
+    n = 2000
+    ends = np.zeros(n)
+    ends[[0, -1]] = 1
+    # The sum of each row is zero
+    matrix = sp.csc_array(laplacian(n, 1) - sp.diags_array(ends))
+    b = np.sin(np.arange(n))
+    b -= b.mean()
+    result = track_curve(
+        lambda lam, x: matrix @ x - lam * b, np.zeros(n), jac=lambda lam, x: (-b, matrix)
+    )
+    assert result.status == Status.RANK_LOSS
+    assert max(fill) < 3
+
+
 # Iterative linear solver
 
 
@@ -700,6 +743,107 @@ def test_limit_of_iterations(monkeypatch):
     with pytest.raises(SolveFailure):
         solver.solve(matrix, x)
     assert limits[-1] == 350
+
+
+def test_limit_with_large_restart(monkeypatch):
+    """The iterations between restarts do not exceed the limit."""
+    restarts = []
+
+    def record(*args, restart, **kwargs):
+        restarts.append(restart)
+        return gmres(*args, restart=restart, **kwargs)
+
+    monkeypatch.setattr("homotopylib._sparse.gmres", record)
+    matrix, x = random_system(300)
+    IterativeSolver(restart=1000).solve(matrix, matrix @ x)
+    assert restarts == [IterativeSolver.MIN_LIMIT]
+
+
+def test_more_accurate_factorizations(monkeypatch):
+    """The factorization changes after repeated failures, and then the solve fails."""
+    options = []
+
+    def record(*args, drop_tol, fill_factor, **kwargs):
+        options.append((drop_tol, fill_factor))
+        return spilu(*args, drop_tol=drop_tol, fill_factor=fill_factor, **kwargs)
+
+    monkeypatch.setattr("homotopylib._sparse.spilu", record)
+    monkeypatch.setattr(
+        IterativeSolver, "_iterate", lambda self, matrix, b, guess, limit: (None, limit)
+    )
+    solver = IterativeSolver(drop_tol=0.1, fill_factor=3)
+    matrix, x = random_system(20)
+    failures = 0
+    avoidable = True
+    while avoidable:
+        with pytest.raises(SolveFailure) as failure:
+            solver.solve(matrix, x)
+        assert failure.value.status is Status.LINEAR_FAILED
+        avoidable = failure.value.avoidable
+        failures += 1
+    # Limits of 100, 200, 400, 800 and 1000 iterations for each factorization
+    assert failures == 4 * 5
+    expected = [(0.1, 3), (0.01, 6), (0.001, 12), (0.0001, 24)]
+    assert_allclose(list(dict.fromkeys(options)), expected)
+
+
+def test_hopeless_linear_systems_end_the_solve(monkeypatch):
+    """The step is not repeated forever if no linear system can be solved."""
+    calls = []
+
+    def fail(self, matrix, b, guess, limit):
+        calls.append(limit)
+        return None, limit
+
+    problem = PROBLEMS["bratu_2d"]
+    monkeypatch.setattr(IterativeSolver, "_iterate", fail)
+    result = solve(problem, jac=problem.jac, linear_solver="iterative")
+    assert result.status == Status.LINEAR_FAILED
+    assert len(calls) <= 40
+
+
+def test_difficult_matrix_for_the_iterative_solver():
+    """A matrix far from diagonally dominant, where GMRES stalled for minutes."""
+    n = 100
+    rng = np.random.default_rng(0)
+    values = 100 * rng.random((n, n)) * (rng.random((n, n)) < 5 / n)
+    matrix = sp.csr_array(values - values.T + np.eye(n))
+
+    def fun(x):
+        return matrix @ x + x**3 - 1
+
+    def jac(x):
+        return matrix + sp.diags_array(3 * x**2)
+
+    expected = root(fun, np.zeros(n), jac=jac)
+    result = root(fun, np.zeros(n), jac=jac, linear_solver="iterative")
+    assert result.success
+    assert_allclose(result.x, expected.x, rtol=1e-8, atol=1e-9)
+
+
+@pytest.mark.parametrize("seed", range(3))
+def test_iterative_solver_with_scaled_equations(seed):
+    """The units of the equations and of the unknowns do not matter."""
+    rng = np.random.default_rng(seed)
+    n = 40
+    weights = sp.diags_array(
+        [rng.normal(size=n - 1), rng.normal(size=n), rng.normal(size=n - 1)],
+        offsets=[-1, 0, 1],
+    )
+    b = rng.normal(size=n)
+    equations = 10.0 ** rng.uniform(-6, 6, size=n)
+
+    def fun(x):
+        return equations * (x + weights @ np.tanh(x) / 3 - b)
+
+    def jac(x):
+        dx = sp.eye_array(n) + weights @ sp.diags_array(1 / np.cosh(x) ** 2) / 3
+        return sp.csc_array(sp.diags_array(equations) @ dx)
+
+    expected = root(fun, np.zeros(n), jac=jac)
+    result = root(fun, np.zeros(n), jac=jac, linear_solver="iterative")
+    assert (result.success, result.nit) == (True, expected.nit)
+    assert_allclose(result.x, expected.x, rtol=1e-8, atol=1e-9)
 
 
 def test_failed_incomplete_factorization(monkeypatch):

@@ -4,7 +4,7 @@ This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
 **Current state:** the milestones are done. The findings of the independent review are being
-fixed, starting with R1.
+fixed; R2 is in review.
 
 ## How it works
 
@@ -24,8 +24,8 @@ fixed, starting with R1.
 | M5 Automatic differentiation | M4 | done |
 | M6 Iterative linear solver | M5 | done |
 | M7 Performance, documentation, release 0.1 | M6 | done |
-| R1 Correct results | M7 | in review |
-| R2 Sparse solvers | R1 | |
+| R1 Correct results | M7 | done |
+| R2 Sparse solvers | R1 | in review |
 | R3 Robustness | R2 | |
 | R4 Tests and CI | R3 | |
 | R5 Documentation | R4 | |
@@ -138,9 +138,14 @@ correctly fails, and the steps are still those of hompack on the reference probl
 
 ### R2 Sparse solvers
 
-- [ ] Direct solver: no fill-in from the added row
-- [ ] Iterative solver: scale rows, columns, and rows again
-- [ ] Iterative solver: limit of the total work, and of GMRES iterations with a large `restart`
+- [x] Direct solver: no fill-in from the added row
+- [x] Iterative solver: scale rows, columns, and rows again
+- [x] Iterative solver: more accurate preconditioner if it does not converge, and limit of the total
+  work
+- [x] Limit of GMRES iterations with a large `restart`
+
+**Done when** the examples of the review are solved fast, or fail fast, and the steps are still those
+of hompack on the reference problems.
 
 ### R3 Robustness
 
@@ -190,3 +195,5 @@ correctly fails, and the steps are still those of hompack on the reference probl
 | 2026-12-26 | The solution is verified at exactly `lam = 1`; the evaluations are one to three more than in hompack | A point close to the curve and to `lam = 1` can be far from the solution |
 | 2026-12-26 | `root` and `fixed_point` accept any verified solution; `track_curve` only one that is closer than the length of the last step | For a curve, a solution on another branch would be wrong |
 | 2026-12-26 | A singular Jacobian at the solution can make the solve fail, for example if there is a continuum of solutions | The solution cannot be verified; hompack returns one of them |
+| 2026-12-26 | The added row is scaled down to 1e-8 in the direct solver | It must not be a pivot early, which makes the factors dense |
+| 2026-12-26 | The iterative solver makes its preconditioner more accurate when it repeatedly fails | hompack iterates for minutes on a problem with 100 unknowns, and fails |
