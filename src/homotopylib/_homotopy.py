@@ -141,11 +141,14 @@ class Homotopy:
         self._jac = jac
         self._args = args
         self._sparsity = sparsity
+        self._first_value: F64Array | None = None
         self._first_jacobian: Any = None
         if callable(jac):
             # What the user returns tells whether it is sparse. It is kept, because the
-            # solve starts at this point
+            # solve starts at this point. `fun` comes first, as in SciPy, because some
+            # functions store results that `jac` needs
             y0 = np.concatenate(([0.0], x0))
+            self._first_value = self.function_value(y0)
             self._first_jacobian = self._call_jacobian(y0)
             self.sparse = sp.issparse(self._derivatives_of(self._first_jacobian))
         else:
@@ -166,6 +169,11 @@ class Homotopy:
 
     def function_value(self, y: F64Array) -> F64Array:
         """Return the value of the function of the user, which may not be finite."""
+        if self._first_value is not None:
+            # Evaluated in advance at the starting point. It is not always needed there
+            value, self._first_value = self._first_value, None
+            if y[0] == 0 and np.array_equal(y[1:], self.x0):
+                return value
         return self._call(y if self.kind is Kind.CURVE else y[1:])
 
     def linearize(self, y: F64Array) -> tuple[F64Array, Linearization]:

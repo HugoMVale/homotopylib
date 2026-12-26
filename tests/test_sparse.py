@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
-from problems import PROBLEMS, assert_same_evaluations, laplacian
+from problems import PROBLEMS, assert_same_evaluations, hompack_max_step, laplacian
 from scipy.sparse.linalg import gmres, spilu, splu
 
 import homotopylib
@@ -60,10 +60,11 @@ def solve(problem, **kwargs) -> Any:
 def test_same_path_as_hompack(problem, mode):
     """The steps and the curve are those of the Fortran library."""
     reference = REFERENCE["problems"][problem.name][mode]
+    max_step = hompack_max_step(problem)
     if mode == "analytical":
-        result = solve(problem, jac=problem.jac)
+        result = solve(problem, jac=problem.jac, max_step=max_step)
     else:
-        result = solve(problem, jac_sparsity=problem.sparsity)
+        result = solve(problem, jac_sparsity=problem.sparsity, max_step=max_step)
     assert result.success
     # No problem has more than 11 groups of columns
     assert_same_evaluations(result, reference, group=0 if mode == "analytical" else 12)
@@ -486,12 +487,13 @@ def test_no_fill_in_if_rank_is_lost(fill):
 def test_iterative_solver(problem):
     """The path is that of hompack with GMRES, and the solution that of `'direct'`."""
     reference = REFERENCE["problems"][problem.name]["iterative"]
-    result = solve(problem, jac=problem.jac, linear_solver="iterative")
+    max_step = hompack_max_step(problem)
+    result = solve(problem, jac=problem.jac, linear_solver="iterative", max_step=max_step)
     assert result.success
     # Systems that are not solved accurately can need one more iteration
     spare = 1 + reference["njev"] // 100
     assert result.nit == reference["nit"]
-    assert_allclose(result.nfev, reference["nfev"], atol=3 + spare)
+    assert_allclose(result.nfev, reference["nfev"], atol=4 + spare)
     assert_allclose(result.njev, reference["njev"], atol=2 + spare)
     expected = solve(problem, jac=problem.jac)
     assert_allclose(result.x, expected.x, rtol=1e-8, atol=1e-9)

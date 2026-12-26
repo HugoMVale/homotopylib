@@ -30,6 +30,9 @@ def solver(problem):
     return track_curve if problem.kind == "curve" else getattr(homotopylib, problem.kind)
 
 
+ZERO = np.zeros(1)
+
+
 def cubic(x):
     """Scalar function with a root at 2."""
     return x**3 - 8.0
@@ -229,6 +232,8 @@ SCRIPTED_SETTINGS = Settings(
     maxiter=1000,
     min_step=0.4,
     max_step=0.4,
+    max_relative_step=0.0,
+    usual_max_step=1.0,
     min_factor=0.1,
     max_factor=7.0,
     any_solution=True,
@@ -471,10 +476,129 @@ def test_points_are_on_the_curve():
         )
 
     steps = []
-    track_curve(rho, np.zeros(2), jac=jac, max_step=3.0, callback=steps.append)
+    # The exponential can overflow at points that are then rejected
+    with np.errstate(all="ignore"):
+        track_curve(rho, np.zeros(2), jac=jac, max_step=3.0, callback=steps.append)
     assert len(steps) > 5
     for step in steps:
         assert_allclose(rho(step.lam, step.x), 0.0, atol=1e-6)
+
+
+SPARSITIES = [None, np.ones((1, 1))]
+
+
+@pytest.mark.parametrize("sparsity", SPARSITIES, ids=["dense", "sparse"])
+@pytest.mark.parametrize("distance", [1e4, 1e10, 1e20])
+def test_distant_solution(distance, sparsity):
+    """The steps become longer as the unknowns grow."""
+    result = root(lambda x: x - distance, 0.0, jac_sparsity=sparsity)
+    assert result.success
+    assert_allclose(result.x, distance, rtol=1e-9)
+
+
+@pytest.mark.parametrize("sparsity", SPARSITIES, ids=["dense", "sparse"])
+def test_large_unknowns(sparsity):
+    """Unknowns that make `lam` negligible do not cause errors."""
+    size = 6e23
+    result = root(lambda x: x - 1.1 * size, size, jac_sparsity=sparsity)
+    assert result.success
+    assert_allclose(result.x, 1.1 * size, rtol=1e-9)
+    result = track_curve(lambda lam, x: x / size - 1 - lam, size, jac_sparsity=sparsity)
+    assert result.success
+    assert_allclose(result.x, 2 * size, rtol=1e-9)
+
+
+def test_explicit_max_step_does_not_grow():
+    """Only the default maximum step depends on `x`."""
+    lengths = {}
+    for max_step in (None, 1.0):
+        steps = []
+        root(lambda x: x - 500, 100.0, max_step=max_step, callback=steps.append)
+        lengths[max_step] = np.diff([step.arc_length for step in steps]).max()
+    assert_allclose(lengths[1.0], 1.0, rtol=1e-6)
+    assert 5 < lengths[None] < 0.05 * 500 * 1.001
+
+
+@pytest.mark.parametrize("scale", [20.0, 1e2, 1e4, 1e6])
+def test_large_values(scale):
+    """A step that lands at a negative `lam` is not a turn of the curve."""
+    steps = []
+    result = root(lambda x: scale * (x**3 + x - 3), 1.0, callback=steps.append)
+    assert result.success
+    assert_allclose(result.x, 1.2134116627622296, rtol=1e-12)
+    assert all(step.lam >= 0 for step in steps)
+
+
+def test_curve_that_returns_to_the_start():
+    """The curve is lost if `lam` was decreasing before it became negative."""
+    result = track_curve(lambda lam, x: lam - x * (1 - x), 0.0, max_step=0.1)
+    assert result.status == Status.LOST_CURVE
+    assert_allclose(result.x, 1.0, atol=0.2)
+
+
+def test_different_units():
+    """The accuracy and the rank do not depend on the units of `rho` and `x`."""
+    matrix = np.array([[2.0, 1.0, 0.0], [1.0, 3.0, 1.0], [0.0, 1.0, 2.0]])
+    b = np.array([1.0, 2.0, 4.0])
+    equations = np.array([1e20, 1e-20, 1.0])
+    unknowns = np.array([1.0, 1e8, 1e-8])
+
+    def rho(lam, x):
+        return equations * (matrix @ (x / unknowns) - lam * b)
+
+    def jac(lam, x):
+        return -equations * b, equations[:, None] * matrix / unknowns
+
+    corrector = DenseCorrector(Homotopy(Kind.CURVE, rho, jac, np.zeros(3)))
+    yp = corrector.tangent(np.zeros(4), np.array([1.0, 0.0, 0.0, 0.0]))
+    assert_allclose(yp[1:] / yp[0], unknowns * np.linalg.solve(matrix, b), rtol=1e-7)
+
+
+def test_right_angle():
+    """A prediction where the curve is normal to the tangent is tried again closer."""
+    corrector = DenseCorrector(
+        Homotopy(Kind.CURVE, lambda lam, x: lam - x, lambda lam, x: ([1], [[-1]]), ZERO)
+    )
+    normal = np.array([1.0, -1.0]) / np.sqrt(2)
+    with pytest.raises(SolveFailure) as failure:
+        corrector.correct_prediction(np.zeros(2), normal, np.ones(2), 1e-6, 1e-6, True)
+    assert failure.value.status is Status.RANK_LOSS
+    assert failure.value.avoidable
+
+
+def test_no_warnings_with_huge_values():
+    """Finite values that are close to the largest number do not overflow."""
+    size = 1e307
+    result = track_curve(
+        lambda lam, x: size * (x - 100 - lam),
+        100.0,
+        jac=lambda lam, x: ([-size], [[size]]),
+    )
+    assert result.success
+    assert_allclose(result.x, 101.0)
+
+
+def test_function_is_called_before_the_jacobian():
+    """The Jacobian can use what the function has stored, also at the start."""
+    stored = {}
+
+    def fun(x):
+        stored["jac"] = cubic_jac(x)
+        return cubic(x)
+
+    result = root(fun, 1.0, jac=lambda x: stored["jac"])
+    assert result.success
+
+
+def test_callback_with_keyword():
+    """The callback can require the keyword, as in `minimize`."""
+    steps = []
+
+    def callback(*, intermediate_result):
+        steps.append(intermediate_result)
+
+    result = root(cubic, 0.0, callback=callback)
+    assert len(steps) == result.nit
 
 
 def test_callback():

@@ -50,6 +50,9 @@ class Sparsity:
         stored: Any = pattern
         if not sp.issparse(pattern):
             stored = np.atleast_2d(np.asarray(pattern)) != 0
+        elif stored.format == "dia":
+            # The conversion of SciPy would drop the zeros
+            stored = _pattern_of_diagonals(stored)
         matrix = sp.csc_array(stored, copy=True)
         if matrix.shape != (n, n):
             raise ValueError(
@@ -64,6 +67,17 @@ class Sparsity:
         order = np.argsort(self.group[self.columns], kind="stable")
         sizes = np.bincount(self.group[self.columns], minlength=self.group.max() + 1)
         self.members = np.split(order, np.cumsum(sizes)[:-1])
+
+
+def _pattern_of_diagonals(matrix: Any) -> sp.coo_array:
+    """Return the elements that a matrix in DIA format stores, as ones."""
+    rows, columns = matrix.shape
+    width = min(matrix.data.shape[1], columns)
+    column = np.tile(np.arange(width), matrix.offsets.size)
+    row = column - np.repeat(matrix.offsets, width)
+    inside = (row >= 0) & (row < rows)
+    row, column = row[inside], column[inside]
+    return sp.coo_array((np.ones(row.size), (row, column)), shape=(rows, columns))
 
 
 def _group_columns(indptr: NDArray[Any], indices: NDArray[Any]) -> NDArray[np.intp]:

@@ -1,5 +1,6 @@
 """Public functions."""
 
+import inspect
 import math
 import operator
 import warnings
@@ -68,9 +69,12 @@ def _validate_settings(
         track_atol = math.sqrt(atol) / 2
     if min_step is None:
         min_step = (math.sqrt(n + 1) + 4) * EPS
+    # The arc length of similar curves grows with `sqrt(n)`, and with the size of `x`
+    usual_max_step = max(1.0, 0.1 * math.sqrt(n))
+    max_relative_step = 0.0
     if max_step is None:
-        # The arc length of similar curves grows with `sqrt(n)`
-        max_step = max(1.0, 0.1 * math.sqrt(n))
+        max_step = usual_max_step
+        max_relative_step = 0.05
     settings = Settings(
         rtol=rtol,
         atol=atol,
@@ -79,6 +83,8 @@ def _validate_settings(
         maxiter=maxiter,
         min_step=_validate_number(min_step, "min_step"),
         max_step=_validate_number(max_step, "max_step"),
+        max_relative_step=max_relative_step,
+        usual_max_step=usual_max_step,
         min_factor=_validate_number(min_factor, "min_factor"),
         max_factor=_validate_number(max_factor, "max_factor"),
         any_solution=kind is not Kind.CURVE,
@@ -88,6 +94,16 @@ def _validate_settings(
     if settings.min_factor > 1 or settings.max_factor < 1:
         raise ValueError("`min_factor` must be at most 1, and `max_factor` at least 1.")
     return settings
+
+
+def _takes_keyword(callback: Callable[..., object]) -> bool:
+    """Whether a callback must be called with a keyword, as `minimize` does."""
+    try:
+        parameters = inspect.signature(callback).parameters
+    except (TypeError, ValueError):
+        # Not available for some functions that are not written in Python
+        return False
+    return set(parameters) == {"intermediate_result"}
 
 
 def _result(**fields: Any) -> OptimizeResult:
@@ -105,7 +121,7 @@ def _solve(
     jac_sparsity: SparseLike | None,
     linear_solver: LinearSolverName,
     linear_solver_options: Mapping[str, Any] | None,
-    callback: Callable[[OptimizeResult], object] | None,
+    callback: Callable[..., object] | None,
     **options: Any,
 ) -> OptimizeResult:
     """Solve a problem. The arguments are those of the public functions."""
@@ -150,10 +166,17 @@ def _solve(
             "njev": homotopy.njev,
         }
 
+    notify: Callable[..., object] | None = callback
+    takes_keyword = callback is not None and _takes_keyword(callback)
+
     def report(tracker: Tracker) -> bool:
-        assert callback is not None
+        assert notify is not None
+        intermediate_result = _result(**progress(tracker))
         try:
-            callback(_result(**progress(tracker)))
+            if takes_keyword:
+                notify(intermediate_result=intermediate_result)
+            else:
+                notify(intermediate_result)
         except StopIteration:
             return True
         return False
@@ -201,7 +224,7 @@ def root(
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
-    callback: Callable[[OptimizeResult], object] | None = None,
+    callback: Callable[..., object] | None = None,
     track_rtol: float | None = None,
     track_atol: float | None = None,
     min_step: float | None = None,
@@ -300,10 +323,12 @@ def root(
         Absolute tolerance of the points along the curve. The default is
         ``0.5*sqrt(atol)``.
     min_step : float, optional
-        Minimum length of a step. The default is ``(sqrt(n + 1) + 4)*eps``, where ``eps``
-        is the machine precision.
+        Minimum length of a step that did not fail. The default is
+        ``(sqrt(n + 1) + 4)*eps``, where ``eps`` is the machine precision.
     max_step : float, optional
-        Maximum length of a step. The default is ``max(1, 0.1*sqrt(n))``.
+        Maximum length of a step, before the correction that returns to the curve. The
+        default is ``max(1, 0.1*sqrt(n), 0.05*norm(y))``, where ``y = (lam, x)`` is the
+        current point.
     min_factor : float, optional
         Minimum ratio between the lengths of consecutive steps, at most 1. The default is
         0.1. It does not limit the reduction of a step that failed.
@@ -469,7 +494,7 @@ def fixed_point(
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
-    callback: Callable[[OptimizeResult], object] | None = None,
+    callback: Callable[..., object] | None = None,
     track_rtol: float | None = None,
     track_atol: float | None = None,
     min_step: float | None = None,
@@ -582,7 +607,7 @@ def track_curve(
     rtol: float = 1e-10,
     atol: float = 1e-10,
     maxiter: int = 1000,
-    callback: Callable[[OptimizeResult], object] | None = None,
+    callback: Callable[..., object] | None = None,
     track_rtol: float | None = None,
     track_atol: float | None = None,
     min_step: float | None = None,

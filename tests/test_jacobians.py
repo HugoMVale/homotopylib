@@ -6,12 +6,13 @@ from typing import Any
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
 from problems import PROBLEMS, assert_same_evaluations, brown_f, brown_jac
 
 import homotopylib
 from homotopylib import root, track_curve
-from homotopylib._numdiff import METHODS, approximate_jacobian
+from homotopylib._numdiff import METHODS, Sparsity, approximate_jacobian
 from homotopylib._numerics import EPS
 
 REFERENCE = json.loads((Path(__file__).parent / "reference" / "hompack.json").read_text())
@@ -211,3 +212,36 @@ def test_analytical_jacobian_is_used():
     """A callable `jac` replaces the approximation."""
     result = root(brown_f, np.zeros(5), jac=brown_jac)
     assert result.njev > 0
+
+
+@pytest.mark.parametrize("format", ["dia", "csc", "coo"])
+def test_stored_zeros_of_a_pattern(format):
+    """All the elements that a sparse pattern stores count, in every format."""
+    n = 6
+
+    def fun(x):
+        product = x[1:] * x[:-1]
+        return 2 * x - 3 + np.append(0, product) + np.append(product, 0)
+
+    # The products have no derivatives at zero
+    diagonals = [np.zeros(n - 1), np.full(n, 2.0), np.zeros(n - 1)]
+    pattern = sp.diags_array(diagonals, offsets=[-1, 0, 1])
+    if format != "dia":
+        i, j = np.nonzero(np.abs(np.subtract.outer(np.arange(n), np.arange(n))) <= 1)
+        coo = sp.coo_array((pattern.toarray()[i, j], (i, j)), shape=(n, n))
+        pattern = coo.asformat(format)
+    sparsity = Sparsity(pattern, n)
+    assert sparsity.indices.size == 3 * n - 2
+    result = root(fun, np.zeros(n), jac_sparsity=pattern)
+    assert result.success
+
+
+@pytest.mark.parametrize("offsets", [[-2], [3], [-1, 0, 2]])
+def test_pattern_of_diagonals(offsets):
+    """The elements are those of the matrix."""
+    n = 5
+    pattern = sp.dia_array((np.ones((len(offsets), n)), offsets), shape=(n, n))
+    sparsity = Sparsity(pattern, n)
+    matrix = np.zeros((n, n))
+    matrix[sparsity.indices, sparsity.columns] = 1
+    assert_array_equal(matrix, pattern.toarray())
