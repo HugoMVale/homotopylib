@@ -19,8 +19,8 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
        ``fun``, or the starting point.
    * - -2
      - ``lam`` became negative
-     - The solver jumped to another curve: reduce ``track_rtol`` and ``track_atol``, for
-       example by 100. If this does not help, the curve itself returns to ``lam = 0``: change
+     - The solver may have jumped to another curve: set the scales (see below), or reduce
+       ``max_step``. If this does not help, the curve itself returns to ``lam = 0``: change
        the sign of ``fun``, or the starting point.
    * - -3
      - The Jacobian lost rank
@@ -44,10 +44,36 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
 Scaling
 -------
 
-The length of the curve adds up all unknowns. If some are of the order of :math:`10^6` and
-others of the order of 1, only the former determine the steps. Choose units in which the
-solution has elements of similar size, and divide each equation by the typical size of its
-terms.
+The solver adds up all unknowns to measure steps and errors, and the homotopy map adds ``fun``
+to ``x``. If these numbers have very different sizes, for example because of their units, only
+the largest ones count. This is a common reason for failures. Consider a stirred tank with an
+exothermic reaction, with the concentration in mol/m³ and the temperature in K as unknowns. The
+equations are the balances of mass, in mol/s, and of energy, in W:
+
+>>> import numpy as np
+>>> from homotopylib import root
+>>> def fun(x):
+...     c, T = x
+...     rate = 1e6*np.exp(-6000/T)*c
+...     return [1e-3*(c - 1000) + rate, 1e3*(T - 300) - 2e5*rate]
+>>> with np.errstate(all="ignore"):
+...     sol = root(fun, [1000, 300])
+>>> sol.success
+False
+
+Give the typical size of each unknown in ``x_scale``, and that of the terms of each equation in
+``fun_scale``:
+
+>>> sol = root(fun, [1000, 300], x_scale=[1000, 100], fun_scale=[1, 1e5])
+>>> sol.success
+True
+>>> np.round(sol.x, 2)
+array([1.6000e-01, 4.9997e+02])
+
+Orders of magnitude are enough. For an unknown, take how much it can change between the starting
+point and the solution. For an equation, take how much it changes if the unknowns change by their
+scales. The tolerances, the steps and ``arc_length`` then refer to ``x / x_scale``. The results
+have the original units.
 
 Is the solution accurate?
 -------------------------
