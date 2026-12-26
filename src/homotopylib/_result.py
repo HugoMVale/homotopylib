@@ -25,7 +25,8 @@ MESSAGES: dict[Status, str] = {
     ),
     Status.RANK_LOSS: "The Jacobian of the homotopy map lost full rank.",
     Status.CORRECTOR_FAILED: (
-        "The corrector iteration did not converge; `rtol` and `atol` may be too small."
+        "The corrector iteration did not converge; if `lam` is close to 1, `rtol` and "
+        "`atol` may be too small; otherwise, check the Jacobian and the scales."
     ),
     Status.NONFINITE: (
         "`fun` or `jac` returned NaN or Inf, which a smaller step could not avoid."

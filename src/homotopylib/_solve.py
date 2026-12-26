@@ -451,11 +451,16 @@ def root(
     every solve. To solve many problems, compile them once and pass the results:
     ``root(jax.jit(fun), x0, jac=jax.jit(jax.jacfwd(fun)))``.
 
-    Convergence is judged by the length of the last correction, not by the value of `fun`.
-    If `fun` is noisy, the solution cannot be more accurate than the noise allows, even if
-    `rtol` and `atol` are smaller and `success` is true.
+    If the unknowns or the equations have different units, set `x_scale` and `fun_scale`.
+    Otherwise, the solve can easily fail.
 
-    Exceptions raised by `fun`, `jac` or `callback` are propagated.
+    The solution is verified with Newton steps at ``lam = 1``. If `fun` is noisy, they
+    stop decreasing before the tolerances are reached. The solution is then accepted if
+    it is accurate enough, and `rtol` and `atol` are increased.
+
+    `fun` can be evaluated far from the curve. If it is not defined there, it must return
+    NaN. The solver then tries a shorter step. Exceptions raised by `fun`, `jac` or
+    `callback` are propagated.
 
     References
     ----------
@@ -732,8 +737,11 @@ def track_curve(
     respect to ``x`` must be nonsingular. `x0` is not checked: if it is not a solution,
     the first step goes to a nearby curve.
 
-    `rho` can be evaluated at values of ``lam`` slightly above 1, because the last step
-    usually passes the end of the curve.
+    `rho` is only evaluated for ``lam`` between -1 and 2. Where it is not defined, it must
+    return NaN. The solver then tries a shorter step.
+
+    A long step can jump over turning points of the curve. Reduce `max_step` if they are
+    of interest.
 
     Examples
     --------

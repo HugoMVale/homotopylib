@@ -265,3 +265,31 @@ def test_x0_can_change_during_the_solve():
     result = root(fun, x0)
     expected = root(lambda x: x**3 + x - 3, np.zeros(2))
     assert_array_equal(result.x, expected.x)
+
+
+# Range of `lam`
+
+
+@pytest.mark.parametrize("scale", [1.0, 25.0])
+def test_map_is_not_evaluated_far_from_the_interval(scale):
+    """`lam` stays between -1 and 2, also in the iterations of the corrector."""
+    lams = []
+
+    def rho(lam, x):
+        lams.append(lam)
+        return x - scale * (20 + 0.8 * np.tanh(20 * (lam - 0.5)))
+
+    result = track_curve(rho, scale * 19.2, x_scale=1.0)
+    assert result.success
+    assert min(lams) >= -1
+    assert max(lams) <= 2
+
+
+def test_long_steps_are_not_spent_on_lam():
+    """Large unknowns do not make the steps in `lam` longer."""
+    lams = [0.0]
+    result = track_curve(
+        lambda lam, x: x - 1e4 - lam, 1e4, callback=lambda step: lams.append(step.lam)
+    )
+    assert result.success
+    assert max(np.diff(lams)) <= 1.0 + 1e-9

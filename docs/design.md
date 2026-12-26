@@ -264,6 +264,10 @@ new Jacobian, until they are shorter than the tolerance. The map is not computed
   different units), with a quarter of the steps. With 10%, more turns of winding curves were jumped
   over. An explicit `max_step` is absolute, and gives the steps of hompack if it is
   `max(1, 0.1*sqrt(n))`.
+  The longer steps are not spent on `lam`: its change is limited as in hompack.
+- **Range of `lam`.** The map of `track_curve` is only evaluated for `lam` between -1 and 2. The
+  iterations of the corrector can go much farther, to 4760 in an example. The step is then repeated
+  with half the size, as if the corrector had failed.
 - **Units.** The rows of the dense matrix are divided by their largest element, as those of the
   sparse one. Pivots are compared with the size of their column to detect a loss of rank.
 - **Smallest step.** It is relative to the size of `x` too, because a shorter one would not change

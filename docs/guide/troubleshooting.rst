@@ -14,22 +14,24 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
      - What to try
    * - -1
      - ``maxiter`` was reached
-     - Look at ``lam`` and ``x`` with a callback. If they progress, increase ``maxiter``. If
-       ``x`` grows without limit, the curve does not lead to a solution: change the sign of
-       ``fun``, or the starting point.
+     - Look at ``lam`` and ``x`` with a callback. If they progress, set the scales (see
+       :doc:`scaling`), or increase ``maxiter``. If ``x`` grows without limit, the curve does not
+       lead to a solution: change the sign of ``fun``, or the starting point.
    * - -2
      - ``lam`` became negative
-     - The solver may have jumped to another curve: set the scales (see below), or reduce
-       ``max_step``. If this does not help, the curve itself returns to ``lam = 0``: change
+     - The solver may have jumped to another curve: set the scales, or
+       reduce ``max_step``. If this does not help, the curve itself returns to ``lam = 0``: change
        the sign of ``fun``, or the starting point.
    * - -3
      - The Jacobian lost rank
-     - Change the starting point slightly. Check that no equation is repeated, and that every
-       equation depends on some unknown.
+     - Change the starting point slightly. Check that every equation depends on some unknown,
+       and every unknown is in some equation. If ``lam`` is zero, ``fun`` is too large there: set
+       the scales.
    * - -4
      - The corrector did not converge
-     - Check the Jacobian, if it is your own. If the failure is at ``lam`` close to 1,
-       ``rtol`` and ``atol`` may be smaller than the accuracy of ``fun``.
+     - Check the Jacobian, if it is your own, and set the scales. If ``lam`` is close to 1,
+       the function may be noisy (see below), or the equations may have infinitely many
+       solutions, for example because one is repeated.
    * - -5
      - NaN or Inf
      - The curve leaves the region where ``fun`` is defined. Change the unknowns, for example
@@ -41,53 +43,58 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
      - A sparse linear system could not be solved
      - With the iterative solver, see :doc:`sparse`, or use the direct one.
 
-Scaling
--------
-
-The solver adds up all unknowns to measure steps and errors, and the homotopy map adds ``fun``
-to ``x``. If these numbers have very different sizes, for example because of their units, only
-the largest ones count. This is a common reason for failures. Consider a stirred tank with an
-exothermic reaction, with the concentration in mol/m³ and the temperature in K as unknowns. The
-equations are the balances of mass, in mol/s, and of energy, in W:
-
->>> import numpy as np
->>> from homotopylib import root
->>> def fun(x):
-...     c, T = x
-...     rate = 1e6*np.exp(-6000/T)*c
-...     return [1e-3*(c - 1000) + rate, 1e3*(T - 300) - 2e5*rate]
->>> with np.errstate(all="ignore"):
-...     sol = root(fun, [1000, 300])
->>> sol.success
-False
-
-Give the typical size of each unknown in ``x_scale``, and that of the terms of each equation in
-``fun_scale``:
-
->>> sol = root(fun, [1000, 300], x_scale=[1000, 100], fun_scale=[1, 1e5])
->>> sol.success
-True
->>> np.round(sol.x, 2)
-array([1.6000e-01, 4.9997e+02])
-
-Orders of magnitude are enough. For an unknown, take how much it can change between the starting
-point and the solution. For an equation, take how much it changes if the unknowns change by their
-scales. The tolerances, the steps and ``arc_length`` then refer to ``x / x_scale``. The results
-have the original units.
-
 Is the solution accurate?
 -------------------------
 
-The solver judges the convergence by its last correction, not by the value of ``fun``. If
-``fun`` has noise, for example because it solves a differential equation, a success does not
-mean that the solution is more accurate than the noise. Evaluate ``fun(sol.x)`` to check it.
+If ``success`` is true, the last corrections at ``lam = 1`` were shorter than the tolerances.
+``fun`` in the result is the value of the function at the solution, which should be small
+compared to the terms of the equations.
 
-A warning tells if the tolerances were too small and had to be increased, or if ``fun``
-returns numbers in single precision.
+A warning tells if the tolerances were too small and had to be increased; ``rtol`` and ``atol``
+in the result are those achieved. Another one tells if ``fun`` returns numbers in single
+precision.
+
+Noisy functions
+---------------
+
+A function has noise if small changes of ``x`` cause irregular changes of its value, for example
+because it solves a differential equation with a loose tolerance. Finite differences amplify the
+noise, and ``'2-point'`` is not reliable if it is larger than about 1e-8, relative to the size of
+``fun``. What helps, in this order:
+
+1. reduce the noise;
+2. give the solver your own Jacobian, which can be approximate;
+3. set ``rtol`` and ``atol`` to about 100 times the noise;
+4. use ``jac='3-point'``, if the noise is not larger than about 1e-6.
+
+>>> import numpy as np
+>>> from homotopylib import root
+>>> rng = np.random.default_rng(0)
+>>> def noisy(x):
+...     return x**3 - 8 + 1e-6*rng.uniform(-1, 1, x.size)
+>>> sol = root(noisy, [1.0, 3.0], jac=lambda x: np.diag(3*x**2), rtol=1e-4, atol=1e-4)
+>>> sol.success
+True
+>>> np.round(sol.x, 5)
+array([2., 2.])
+
+Functions with a limited domain
+-------------------------------
+
+The solver can evaluate ``fun`` at points that are far from the curve. The function must not raise
+an exception there, which would end the solve. Return NaN instead, as NumPy does for the
+logarithm of a negative number: the solver then tries a shorter step.
+
+Many similar problems
+---------------------
+
+- If only a parameter changes, `~homotopylib.track_curve` gives the solutions for all its values
+  in a single solve; see :doc:`curves`.
+- With JAX, compile the function once; see :doc:`jacobian`.
 
 Many turns
 ----------
 
 Some curves are so long and winding that rounding errors change the path. Then the number of
 steps depends on the computer, and the solver can, rarely, jump to another branch. Smaller
-``track_rtol`` and ``track_atol`` make this less likely.
+``max_step``, ``track_rtol`` and ``track_atol`` make this less likely.

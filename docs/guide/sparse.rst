@@ -73,3 +73,9 @@ True
 Change both options together, because the stricter one decides. If this is not enough,
 increase ``restart``, which needs more memory. The defaults suit problems in three
 dimensions; those in two usually benefit from more nonzeros.
+
+.. tip::
+
+   If a large problem is much slower than expected, try to limit the threads of the linear
+   algebra library, with the environment variable ``OPENBLAS_NUM_THREADS=1``. Short operations
+   with many threads can take longer than with one.

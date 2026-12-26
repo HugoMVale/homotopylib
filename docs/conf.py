@@ -17,6 +17,7 @@ extensions = [
 # The design and the notes for SciPy are for developers, and are written in Markdown
 source_suffix = {".rst": "restructuredtext"}
 exclude_patterns = ["_build"]
+html_static_path = ["_static"]
 
 default_role = "py:obj"
 autodoc_typehints = "none"
