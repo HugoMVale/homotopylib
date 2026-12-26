@@ -3,8 +3,8 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** the milestones are done, and the findings of the independent review are fixed; R6, the last
-round, is in review. Then the first release can be made, which is Hugo's decision.
+**Current state:** all milestones are done, and the findings of the independent review are fixed.
+Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 
 ## How it works
 
@@ -29,7 +29,7 @@ round, is in review. Then the first release can be made, which is Hugo's decisio
 | R3 Robustness | R2 | done |
 | R4 Scaling | R3 | done |
 | R5 Tests and CI | R4 | done |
-| R6 Documentation | R5 | in review |
+| R6 Documentation | R5 | done |
 
 ## M0 Design and plan
 
@@ -204,7 +204,7 @@ natural units, for every kind of Jacobian and both linear solvers.
 | 2026-12-25 | `'cs'` raises an error if the function returns real numbers | The Jacobian would silently be zero |
 | 2026-12-25 | Parity of `watson_10` with finite differences is checked within 1% (steps) and 2% (`nfev`) | hompack itself takes 273 or 275 steps if `x0` changes by 1e-16 |
 | 2026-12-25 | `jac_sparsity` only affects approximated Jacobians; what a callable `jac` returns decides if the solver is sparse | As in `solve_ivp`; a sparse `jac` does not need the pattern twice |
-| 2026-12-25 | Rank loss is detected with an additional solve, not from the pivots | It is what hompack does, and it is cheaper and more reliable |
+| 2026-12-25 | In the sparse solver, rank loss is detected with an additional solve, not from the pivots | It is what hompack does, and it is cheaper and more reliable |
 | 2026-12-25 | With `jac='jax'`, `fun` is compiled too, and again at every solve | Evaluating JAX functions without compiling them is slow; a cache could use outdated values of variables that `fun` reads |
 | 2026-12-25 | With `jac='autograd'`, a function that returns an array of Python objects is an error | autograd would silently return a Jacobian of zeros |
 | 2026-12-25 | The normal-flow and ODE methods, and `restart`, will not be implemented | Hugo: no need for them |
