@@ -30,6 +30,9 @@ happened.
 >>> sol.message
 'The solution was found.'
 
+If the unknowns or the equations have different units, or are far from one, read :doc:`scaling`
+before anything else.
+
 How it works
 ------------
 
@@ -52,12 +55,24 @@ A callback shows the steps:
 2  lam=0.240  arc_length=0.810
 3  lam=0.514  arc_length=1.123
 
+When it works
+-------------
+
+Convergence is guaranteed for almost every starting point inside a ball if, on the surface of
+the ball, :math:`f` points outwards: :math:`x \cdot f(x) \ge 0`. This holds, for example, if
+:math:`f(x)` grows like :math:`x` far from the origin. Without it, the curve may go to infinity,
+or return to :math:`\lambda = 0`.
+
+The guarantee is for the exact curve. The solver follows it in finite steps, and can fail if the
+function changes very fast, for example if it has an exponential with a large argument. A
+success, however, is always verified: the solver has found a point where Newton's method
+converges.
+
 The sign of the function matters
 --------------------------------
 
 The equations :math:`f(x) = 0` and :math:`-f(x) = 0` have the same solution, but not the same
-curve. Convergence is guaranteed if :math:`f` points outwards on a sphere, that is, if
-:math:`x \cdot f(x) \ge 0` there. A function that does the opposite can fail:
+curve. If :math:`f` points inwards, use :math:`-f`:
 
 >>> def decreasing(x):
 ...     return 8.0 - x**3
@@ -67,6 +82,10 @@ False
 >>> sol = root(lambda x: -decreasing(x), 1.0)
 >>> np.round(sol.x, 6)
 array([2.])
+
+In a system, each equation can have the wrong sign. Write it so that it increases with "its"
+unknown: a balance of the concentration :math:`c` is better as *outflow - inflow + consumption*,
+which grows with :math:`c`, than as the opposite.
 
 Extra arguments
 ---------------

@@ -173,7 +173,12 @@ class Tracker:
     def _max_h(self) -> float:
         """Longest step allowed at the current point."""
         settings = self._settings
-        return max(settings.max_step, settings.max_relative_step * norm(self.y))
+        relative = settings.max_relative_step * norm(self.y)
+        # A long step must not be spent on `lam`, whose range does not depend on `x`
+        slope = abs(float(self._yp[0]))
+        if relative * slope > settings.max_step:
+            relative = settings.max_step / slope
+        return max(settings.max_step, relative)
 
     def _ensure_possible_step(self) -> None:
         """Increase the step size and the tolerances that roundoff makes meaningless."""

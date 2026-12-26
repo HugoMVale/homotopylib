@@ -5,6 +5,7 @@ User guide
    :maxdepth: 1
 
    first-steps
+   scaling
    jacobian
    sparse
    curves

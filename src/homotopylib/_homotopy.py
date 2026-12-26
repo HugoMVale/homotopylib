@@ -62,6 +62,13 @@ def as_float_array(value: ArrayLike, name: str, shape: tuple[int, ...]) -> F64Ar
     return reshape(array, name, shape).astype(np.float64, copy=False)
 
 
+MIN_LAM = -1.0
+"""Smallest value of `lam` for which the map of the user is evaluated."""
+
+MAX_LAM = 2.0
+"""Largest value of `lam` for which the map of the user is evaluated."""
+
+
 def _as_csc(matrix: Any, shape: tuple[int, int]) -> sp.csc_array:
     """Convert a sparse Jacobian returned by the user to canonical format."""
     if not np.can_cast(matrix.dtype, np.float64, casting="same_kind"):
@@ -179,7 +186,16 @@ class Homotopy:
         return self._combine(y, value)[0]
 
     def function_value(self, y: F64Array) -> F64Array:
-        """Return the scaled value of `fun`, which may not be finite."""
+        """Return the scaled value of `fun`, which may not be finite.
+
+        Raises
+        ------
+        SolveFailure
+            If the function is a map, and `lam` is too far from the interval from 0 to 1.
+        """
+        if self.kind is Kind.CURVE and not MIN_LAM <= y[0] <= MAX_LAM:
+            # The map may not have a meaning there. A shorter step does not go so far
+            raise SolveFailure(Status.CORRECTOR_FAILED, avoidable=True)
         if self._first_value is not None:
             # Evaluated in advance at the starting point. It is not always needed there
             value, self._first_value = self._first_value, None

@@ -3,8 +3,8 @@
 This file is the single place where progress is tracked. The design is in
 [docs/design.md](docs/design.md).
 
-**Current state:** the milestones are done. The findings of the independent review are being
-fixed; R5 is in review.
+**Current state:** the milestones are done, and the findings of the independent review are fixed; R6, the last
+round, is in review. Then the first release can be made, which is Hugo's decision.
 
 ## How it works
 
@@ -28,8 +28,8 @@ fixed; R5 is in review.
 | R2 Sparse solvers | R1 | done |
 | R3 Robustness | R2 | done |
 | R4 Scaling | R3 | done |
-| R5 Tests and CI | R4 | in review |
-| R6 Documentation | R5 | |
+| R5 Tests and CI | R4 | done |
+| R6 Documentation | R5 | in review |
 
 ## M0 Design and plan
 
@@ -178,7 +178,14 @@ natural units, for every kind of Jacobian and both linear solvers.
 
 ### R6 Documentation
 
-- [ ] Advice on scaling, folds, noise and parameters; realistic promises
+- [x] Realistic promises about convergence
+- [x] Page on scaling, right after the first steps
+- [x] Parameter with a physical range, with a figure; turning points that can be missed
+- [x] Noisy functions, functions with a limited domain, parameter studies
+- [x] Evaluate the map of `track_curve` only for `lam` between -1 and 2
+- [x] New benchmarks
+
+**Done when** each point of the newcomer review is fixed or explained.
 
 ## Decision log
 
@@ -218,3 +225,4 @@ natural units, for every kind of Jacobian and both linear solvers.
 | 2026-12-26 | The name is `fun_scale`, not `f_scale` | `f_scale` has another meaning in `least_squares` |
 | 2026-12-26 | `track_curve` has no `fun_scale` | The size of `rho` does not change the curve |
 | 2026-12-26 | The iterative solver scales only the rows | Scaling the columns too made no difference to the problems solved, and took 18% more iterations |
+| 2026-12-26 | The map of `track_curve` is only evaluated for `lam` between -1 and 2 | It may not have a meaning elsewhere, and the iterations of the corrector can go very far |
