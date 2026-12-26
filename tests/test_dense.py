@@ -1,5 +1,6 @@
 """Tests of the solver with dense Jacobians."""
 
+import itertools
 import json
 import threading
 from pathlib import Path
@@ -7,8 +8,9 @@ from typing import Any
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
-from problems import PROBLEMS, brown_f, brown_jac
+from problems import PROBLEMS, assert_same_evaluations, brown_f, brown_jac
 from scipy.optimize import OptimizeResult, OptimizeWarning
 
 import homotopylib
@@ -43,20 +45,16 @@ def cubic_jac(x):
 
 @pytest.mark.parametrize("problem", DENSE, ids=lambda problem: problem.name)
 def test_same_path_as_hompack(problem):
-    """The steps, the evaluations and the curve are those of the Fortran library."""
+    """The steps and the curve are those of the Fortran library."""
     reference = REFERENCE["problems"][problem.name]["analytical"]
     result = solver(problem)(
         problem.fun, problem.x0, jac=problem.jac, **problem.tolerances
     )
     assert result.success
-    assert (result.nit, result.nfev, result.njev) == (
-        reference["nit"],
-        reference["nfev"],
-        reference["njev"],
-    )
+    assert_same_evaluations(result, reference)
     assert_allclose(result.arc_length, reference["arc_length"], rtol=1e-8)
     assert_allclose(result.x, reference["x"], rtol=1e-9)
-    assert_allclose(result.lam, 1.0, atol=1e-9)
+    assert result.lam == 1.0
 
 
 @pytest.mark.parametrize("n", [1, 2, 30])
@@ -89,7 +87,7 @@ def test_step_limit():
 def test_nonfinite_at_start():
     """A NaN at the starting point is reported at once."""
     result = root(lambda x: x * np.nan, np.zeros(2), jac=lambda x: np.eye(2))
-    assert (result.status, result.nit, result.nfev) == (-5, 0, 1)
+    assert (result.status, result.nit, result.nfev) == (-5, 0, 2)
 
 
 def test_nonfinite_jacobian():
@@ -223,11 +221,25 @@ def test_end_point_without_overshoot():
     assert (result.success, result.lam, result.arc_length) == (True, 1.0, 1.0)
 
 
+SCRIPTED_SETTINGS = Settings(
+    rtol=1e-10,
+    atol=1e-10,
+    track_rtol=5e-6,
+    track_atol=5e-6,
+    maxiter=1000,
+    min_step=0.4,
+    max_step=0.4,
+    min_factor=0.1,
+    max_factor=7.0,
+    any_solution=True,
+)
+
+
 class ScriptedCorrector:
     """Corrector that moves the estimates of the end point to given points."""
 
     def __init__(self, points):
-        self._points = [np.array(point) for point in points]
+        self._points = iter(points)
         self.estimates = []
 
     def tangent(self, y, previous):
@@ -238,13 +250,21 @@ class ScriptedCorrector:
         """Accept the prediction."""
         return z
 
+    def distance_to_curve(self):
+        """Accept every point."""
+        return 0.0
+
     def begin_final_search(self, y, yp):
         """Do nothing."""
 
     def correct(self, z, yp):
         """Move to the next point."""
         self.estimates.append(z)
-        return self._points.pop(0) - z
+        return next(self._points) - z
+
+    def correct_at_end(self, z):
+        """Accept the end point."""
+        return np.zeros_like(z)
 
 
 @pytest.mark.parametrize(
@@ -262,34 +282,40 @@ class ScriptedCorrector:
 def test_estimates_of_the_end_point(points, estimate):
     """The estimates stay between the points on both sides of `lam = 1`."""
     corrector = ScriptedCorrector([*points, estimate, estimate])
-    settings = Settings(1e-10, 1e-10, 5e-6, 5e-6, 1000, 0.4, 0.4, 0.1, 7.0)
-    tracker = Tracker(corrector, np.zeros(1), settings)
-    tracker.run()
+    tracker = Tracker(corrector, np.zeros(1), SCRIPTED_SETTINGS)
+    assert tracker.run() is Status.SUCCESS
     assert_allclose(corrector.estimates[0], (1.0, 0.0))
     assert_allclose(corrector.estimates[1], estimate)
 
 
 def test_end_point_failure():
     """The solve fails if the corrector keeps moving the end point."""
-    corrector = ScriptedCorrector([(1.0, float(i)) for i in range(1, 1000)])
-    settings = Settings(1e-10, 1e-10, 5e-6, 5e-6, 1000, 0.4, 0.4, 0.1, 7.0)
-    tracker = Tracker(corrector, np.zeros(1), settings)
+    corrector = ScriptedCorrector((1.0, float(i)) for i in itertools.count(1))
+    tracker = Tracker(corrector, np.zeros(1), SCRIPTED_SETTINGS)
     assert tracker.run() is Status.CORRECTOR_FAILED
-    assert len(corrector.estimates) < 100
+    # The last point is still the one before the failed step
+    assert_allclose(tracker.y, (1.0 - tracker._min_h, 0.0), atol=1e-14)
+
+
+def noisy_cubic(noise):
+    """Return `cubic` with random errors."""
+    rng = np.random.default_rng(0)
+    return lambda x: cubic(x) + rng.uniform(-noise, noise)
 
 
 def test_noisy_function():
-    """The accuracy is limited by that of the function, whatever the tolerances."""
-    rng = np.random.default_rng(0)
-    result = root(
-        lambda x: cubic(x) + rng.uniform(-1e-7, 1e-7),
-        0.0,
-        jac=cubic_jac,
-        rtol=1e-13,
-        track_rtol=1e-4,
-    )
+    """The tolerances increase to the accuracy that the function allows."""
+    with pytest.warns(OptimizeWarning, match="tolerances could not be achieved"):
+        result = root(noisy_cubic(1e-7), 0.0, jac=cubic_jac, rtol=1e-13, atol=0.0)
     assert result.success
     assert_allclose(result.x, 2.0, atol=1e-7)
+    assert 1e-13 < result.rtol < 1e-7
+
+
+def test_function_that_is_too_noisy():
+    """The accuracy of the solution must not be worse than that of the curve."""
+    result = root(noisy_cubic(1e-3), 0.0, jac=cubic_jac, track_rtol=1e-6)
+    assert not result.success
 
 
 def test_every_status_has_a_message():
@@ -361,6 +387,94 @@ def test_arguments_are_copies():
     assert_array_equal(result.x, expected.x)
     assert_array_equal(x0, np.zeros(5))
     assert len({id(point) for point in points}) == result.nfev
+
+
+@pytest.mark.parametrize("solve", [root, fixed_point])
+def test_value_of_the_function(solve):
+    """The result has the value of the function at `x`, also after a failure."""
+    for maxiter in (2, 1000):
+        result = solve(np.cos, [0.1, 0.2], maxiter=maxiter)
+        assert result.success == (maxiter > 2)
+        assert_array_equal(result.fun, np.cos(result.x))
+
+
+def test_value_of_the_curve():
+    """For a curve, it is the value of the map at `(lam, x)`."""
+
+    def rho(lam, x):
+        return x**3 + x - 3 * lam
+
+    for maxiter in (2, 1000):
+        result = track_curve(rho, 0.0, maxiter=maxiter)
+        assert_array_equal(result.fun, rho(result.lam, result.x))
+
+
+# Correct results where hompack fails
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+@pytest.mark.parametrize("scale", [1e-5, 1e-10, 1e-16])
+def test_small_values(scale, sparse):
+    """The solution is accurate, however small the function is."""
+
+    def jac(x):
+        value = np.diag(scale * (3 * x**2 + 1))
+        return sp.csc_array(value) if sparse else value
+
+    result = root(lambda x: scale * (x**3 + x - 3), 1.0, jac=jac)
+    assert result.success
+    assert_allclose(result.x, 1.2134116627622296, rtol=1e-12)
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+@pytest.mark.parametrize("scale", [1e-1, 1e-2, 1e-3, 1e-4])
+def test_equation_in_other_units(scale, sparse):
+    """The step to the solution is repeated with half the size if it is not found."""
+    rng = np.random.default_rng(0)
+    matrix, b = 0.3 * rng.normal(size=(5, 5)), rng.normal(size=5)
+    scales = np.array([scale, 1, 1, 1, 1])
+
+    def fun(x):
+        return scales * (x + matrix @ np.tanh(x) - b)
+
+    def jac(x):
+        value = scales[:, None] * (np.eye(5) + matrix / np.cosh(x) ** 2)
+        return sp.csc_array(value) if sparse else value
+
+    result = root(fun, np.zeros(5), jac=jac)
+    assert result.success
+    assert_allclose(result.fun / scales, 0.0, atol=1e-10)
+
+
+def diodes(lam, u):
+    """Balances of two connected parts with an exponential source, and its derivative."""
+    source = lam * np.array([0.55, 0.79]) * np.exp(u / (1 + 0.2 * u))
+    return np.array([[1.1, 0.09], [0.09, 1.1]]) @ u - source, source
+
+
+UNITS = np.array([0.8, 2.5e-3])
+
+
+def test_points_are_on_the_curve():
+    """Points are not accepted only because the steps of the corrector are short."""
+    scales = np.array([2.4e-3, 1e-2])
+
+    def rho(lam, x):
+        return scales * diodes(lam, x / UNITS)[0]
+
+    def jac(lam, x):
+        u = x / UNITS
+        source = diodes(lam, u)[1]
+        dx = np.array([[1.1, 0.09], [0.09, 1.1]]) - np.diag(source / (1 + 0.2 * u) ** 2)
+        return -scales * source / lam if lam else -scales * diodes(1.0, u)[1], (
+            scales[:, None] * dx / UNITS
+        )
+
+    steps = []
+    track_curve(rho, np.zeros(2), jac=jac, max_step=3.0, callback=steps.append)
+    assert len(steps) > 5
+    for step in steps:
+        assert_allclose(rho(step.lam, step.x), 0.0, atol=1e-6)
 
 
 def test_callback():

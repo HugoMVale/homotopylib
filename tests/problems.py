@@ -185,3 +185,16 @@ PROBLEMS: dict[str, Problem] = {
     )
 }
 """All problems, by name."""
+
+
+def assert_same_evaluations(
+    result: Any, reference: dict[str, Any], group: int = 0
+) -> None:
+    """Check that the steps and the evaluations are those of hompack.
+
+    The solution is verified after the last step, unlike in hompack, with one or two
+    Jacobians. Each of them takes `group` evaluations, or a call of the Jacobian if zero.
+    """
+    assert result.nit == reference["nit"]
+    assert 0 <= result.njev - reference["njev"] <= (0 if group else 2)
+    assert 0 < result.nfev - reference["nfev"] <= 3 + 2 * group

@@ -7,7 +7,7 @@ from typing import Any
 import numpy as np
 import pytest
 from numpy.testing import assert_allclose, assert_array_equal
-from problems import PROBLEMS, brown_f, brown_jac
+from problems import PROBLEMS, assert_same_evaluations, brown_f, brown_jac
 
 import homotopylib
 from homotopylib import root, track_curve
@@ -45,13 +45,15 @@ def solve(problem, jac):
 
 @pytest.mark.parametrize("problem", DENSE, ids=lambda problem: problem.name)
 def test_same_path_as_hompack(problem):
-    """With forward differences, the evaluations are those of the Fortran library."""
+    """With forward differences, the steps are those of the Fortran library."""
     reference = REFERENCE["problems"][problem.name]["2-point"]
     result = solve(problem, None)
     assert result.success
-    assert result.njev == 0
-    assert_allclose(result.nit, reference["nit"], rtol=roundoff(problem))
-    assert_allclose(result.nfev, reference["nfev"], rtol=2 * roundoff(problem))
+    if roundoff(problem):
+        assert_allclose(result.nit, reference["nit"], rtol=roundoff(problem))
+        assert_allclose(result.nfev, reference["nfev"], rtol=2 * roundoff(problem))
+    else:
+        assert_same_evaluations(result, reference, group=problem.x0.size + 1)
     arc_rtol = 1e-3 if roundoff(problem) else 1e-6
     assert_allclose(result.arc_length, reference["arc_length"], rtol=arc_rtol)
     assert_allclose(result.x, reference["x"], rtol=1e-8)

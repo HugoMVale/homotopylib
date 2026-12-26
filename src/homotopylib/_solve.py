@@ -43,6 +43,7 @@ def _validate_number(value: float, name: str, *, zero: bool = False) -> float:
 
 
 def _validate_settings(
+    kind: Kind,
     n: int,
     *,
     rtol: float,
@@ -80,6 +81,7 @@ def _validate_settings(
         max_step=_validate_number(max_step, "max_step"),
         min_factor=_validate_number(min_factor, "min_factor"),
         max_factor=_validate_number(max_factor, "max_factor"),
+        any_solution=kind is not Kind.CURVE,
     )
     if settings.min_step > settings.max_step:
         raise ValueError("`min_step` must not exceed `max_step`.")
@@ -121,7 +123,7 @@ def _solve(
     if not isinstance(args, tuple):
         args = (args,)
     x = _validate_x0(x0)
-    settings = _validate_settings(x.size, **options)
+    settings = _validate_settings(kind, x.size, **options)
 
     sparsity = None
     if jac_sparsity is not None and not callable(jac):
@@ -158,6 +160,7 @@ def _solve(
 
     tracker = Tracker(corrector, x, settings, None if callback is None else report)
     status = tracker.run()
+    value = homotopy.function_value(tracker.y)
 
     if homotopy.low_precision:
         name = "rho" if kind is Kind.CURVE else "fun"
@@ -180,6 +183,7 @@ def _solve(
         success=status is Status.SUCCESS,
         status=int(status),
         message=MESSAGES[status],
+        fun=value,
         rtol=tracker.rtol,
         atol=tracker.atol,
     )
@@ -325,8 +329,10 @@ def root(
             * -7 : a sparse linear system could not be solved accurately.
         message : str
             Description of `status`.
+        fun : ndarray, shape (n,)
+            Value of `fun` at `x`.
         lam : float
-            Homotopy parameter at `x`; 1, within the tolerances, if `success`.
+            Homotopy parameter at `x`; 1 if `success`.
         arc_length : float
             Length of the curve followed, in the space of ``(lam, x)``.
         nit : int
