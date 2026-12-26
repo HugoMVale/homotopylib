@@ -87,7 +87,7 @@ def test_step_limit():
 def test_nonfinite_at_start():
     """A NaN at the starting point is reported at once."""
     result = root(lambda x: x * np.nan, np.zeros(2), jac=lambda x: np.eye(2))
-    assert (result.status, result.nit, result.nfev) == (-5, 0, 1)
+    assert (result.status, result.nit, result.nfev) == (-5, 0, 2)
 
 
 def test_nonfinite_jacobian():

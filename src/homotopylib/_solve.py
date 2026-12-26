@@ -160,7 +160,7 @@ def _solve(
 
     tracker = Tracker(corrector, x, settings, None if callback is None else report)
     status = tracker.run()
-    value = homotopy.function_value(tracker.y).copy()
+    value = homotopy.function_value(tracker.y)
 
     if homotopy.low_precision:
         name = "rho" if kind is Kind.CURVE else "fun"
