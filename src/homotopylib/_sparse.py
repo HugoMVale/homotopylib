@@ -579,9 +579,6 @@ class SparseCorrector:
             raise
         return None
 
-    def begin_final_search(self, y: F64Array, yp: F64Array) -> None:
-        """Do nothing, because `correct` does not depend on the previous points."""
-
     def correct(self, z: F64Array, yp: F64Array) -> F64Array:
         """Compute the Newton step at `z`, in the hyperplane normal to `yp`."""
         rho, linearization = self._homotopy.linearize(z)

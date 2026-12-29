@@ -6,12 +6,14 @@ from typing import Any
 
 import numpy as np
 import pytest
+import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
 from problems import brown_f, brown_jac
 from scipy.optimize import OptimizeWarning
 
 from homotopylib import _solve, fixed_point, root, track_curve
 from homotopylib._homotopy import Kind
+from homotopylib._numdiff import METHODS
 from homotopylib._result import Status
 from homotopylib._tracker import Tracker
 
@@ -144,13 +146,6 @@ class Turning:
     def distance_to_curve(self):
         """Accept every point."""
         return 0.0
-
-    def begin_final_search(self, y, yp):
-        """Do nothing."""
-
-    def correct(self, z, yp):
-        """Do not move."""
-        return np.zeros_like(z)
 
     correct_at_end = None
 
@@ -293,3 +288,68 @@ def test_long_steps_are_not_spent_on_lam():
     )
     assert result.success
     assert max(np.diff(lams)) <= 1.0 + 1e-9
+
+
+# Last step
+
+
+def defined_until_one(rho):
+    """Return a map that is NaN for `lam` outside [0, 1]."""
+
+    def limited(lam, x):
+        return rho(lam, x) if 0 <= lam <= 1 else np.full_like(x, np.nan)
+
+    return limited
+
+
+LIMITED_MAPS = {
+    "line": (lambda lam, x: x - lam, 0.0, 1.0),
+    "decreasing": (lambda lam, x: x + 0.3 * lam, 0.0, -0.3),
+    "cubic": (lambda lam, x: x**3 + x - 10 * lam, 0.0, 2.0),
+    "fraction": (lambda lam, x: x - (1 + 2 * lam) / (1 + lam), 1.0, 1.5),
+    "steep": (lambda lam, x: x - np.exp(8 * (lam - 1)), np.exp(-8), 1.0),
+}
+
+
+@pytest.mark.parametrize("sparsity", [None, np.eye(1)], ids=["dense", "sparse"])
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("name", LIMITED_MAPS)
+def test_map_that_is_not_defined_beyond_one(name, method, sparsity):
+    """The map is not needed beyond `lam = 1`."""
+    rho, x0, expected = LIMITED_MAPS[name]
+    if method != "cs":
+        rho = defined_until_one(rho)
+    result = track_curve(rho, x0, jac=method, jac_sparsity=sparsity)
+    assert result.success
+    assert_allclose(result.x, expected, rtol=1e-9)
+    assert result.nit < 25
+
+
+@pytest.mark.parametrize("sparse", [False, True])
+def test_limited_map_with_its_jacobian(sparse):
+    """The Jacobian is not evaluated beyond `lam = 1` either."""
+
+    def jac(lam, x):
+        assert lam <= 1
+        drho_dx = np.diag(3 * x**2 + 1)
+        return np.full(2, -10.0), sp.csc_array(drho_dx) if sparse else drho_dx
+
+    rho = defined_until_one(lambda lam, x: x**3 + x - 10 * lam)
+    result = track_curve(rho, np.zeros(2), jac=jac)
+    assert result.success
+    assert_allclose(result.x, 2.0, rtol=1e-9)
+
+
+@pytest.mark.parametrize("solve", [root, track_curve])
+def test_last_point_of_the_callback(solve):
+    """The last step ends exactly at the solution."""
+    steps: list[Any] = []
+
+    def fun(*args):
+        return args[-1] ** 3 + args[-1] - (10 * args[0] if len(args) == 2 else 10)
+
+    result = solve(fun, 0.0, callback=steps.append)
+    assert result.success
+    assert (steps[-1].lam, steps[-1].x) == (1.0, result.x)
+    assert steps[-1].arc_length == result.arc_length
+    assert all(step.lam < 1 for step in steps[:-1])

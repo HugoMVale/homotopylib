@@ -232,7 +232,8 @@ exposed: the step-size control and the ordering depend on them.
 
 ### Verification of points and solutions
 
-The steps along the curve are those of hompack, except for their maximum length (see below). These
+The steps along the curve are those of hompack, except for the last one, and for their maximum length
+(see below). These
 checks are not in hompack, which can
 report success at a wrong point ([hompack#3](https://github.com/HugoMVale/hompack/issues/3)).
 
@@ -246,18 +247,39 @@ report success at a wrong point ([hompack#3](https://github.com/HugoMVale/hompac
   corrector stops when its steps are short, but they come from an approximate Jacobian. The new
   Jacobian for the tangent gives the true distance at almost no cost.
 
-**Solution.** The search for `lam = 1` ends near the curve and near `lam = 1`, which does not
-bound the error of `x`: with `1e-10 * f(x)`, the curve is nearly parallel to the hyperplane
-`lam = 1`. So `lam` is then set to exactly 1, and `x` is corrected with Newton steps, each with a
-new Jacobian, until they are shorter than the tolerance. The map is not computed from
-`x - x0 + lam * (...)` there, but as `fun(x)`, whose digits would otherwise be lost if it is small.
+**Solution.** hompack goes beyond `lam = 1`, and then searches backwards along the curve. Here, the
+last step ends at `lam = 1`, which is a departure from hompack:
+
+1. If the prediction of a step has `lam >= 1`, the step is shortened until the prediction has
+   `lam = 1`. The same cubic is used, so the error is that of any other prediction, O(h^4).
+2. `lam` is set to exactly 1, and `x` is corrected with Newton steps, each with a new Jacobian, until
+   they are shorter than the tolerance. A criterion based on the distance to the curve would not
+   bound the error of `x`: with `1e-10 * f(x)`, the curve is nearly parallel to the hyperplane
+   `lam = 1`. The map is not computed from `x - x0 + lam * (...)` there, but as `fun(x)`, whose
+   digits would otherwise be lost if it is small.
+3. For `track_curve`, the solution must be on the same curve: closer to the prediction than the length
+   of the step, within 60 degrees of the tangent, with a turn of 60 degrees at most, and with `lam`
+   increasing. For the others, any solution is good.
+
+If the corrector takes a point with `lam < 1` beyond 1, the search starts from there.
 
 - If the steps stop decreasing, the function is noisy or the Jacobian is singular. The solution is
   accepted, with increased tolerances and a warning, if it is as accurate as the curve.
-- If the solution is not found, the last step is repeated with half the size. The last point is
-  thus always on the curve.
-- For `track_curve`, the solution must be closer than the length of the last step, so that it is
-  on the same curve. For the others, any solution is good.
+- If the solution is not found, the step is repeated with half the size. The last point is thus
+  always on the curve.
+
+Compared with the search of hompack followed by the same Newton steps, on 1000 random curves with many
+turning points whose right solution is known:
+
+| Dense solver, default tolerances | Right | Wrong branch | Failed |
+|:--|--:|--:|--:|
+| Search beyond `lam = 1` | 957 | 37 | 6 |
+| Last step to `lam = 1` | 980 | 7 | 13 |
+| The same, with a map that is NaN outside [0, 1] | 984 | 7 | 9 |
+
+`root` solves 373 instead of 332 of 800 random problems, and the reference problems need fewer
+evaluations. The map does not have to be defined beyond `lam = 1`. With the search, such maps failed
+at `lam = 1 - 1e-16`, unless a rounding error led exactly to 1.
 
 ### Scale of the problem
 
@@ -306,13 +328,11 @@ benchmarks/           comparison with hompack; not part of the test suite
 docs/                 documentation for users, this file, and notes for SciPy
 ```
 
-The tracker talks to the backends through a small typed `Protocol` with six operations:
-tangent at a point, distance from there to the curve, correction of a prediction, preparation of
-the final search, one corrector step, and one Newton step at `lam = 1`. This mirrors the deferred procedures of `augmented_state` in Fortran. State lives
-in local objects, so concurrent and nested solves are safe.
+The tracker talks to the backends through a small typed `Protocol` with four operations:
+tangent at a point, distance from there to the curve, correction of a prediction, and one Newton step
+at `lam = 1`. State lives in local objects, so concurrent and nested solves are safe.
 
-Root finding inside the final search uses `scipy.optimize.brentq` instead of porting
-`root_finder`; the prototype gave the same steps with it.
+`scipy.optimize.brentq` finds where the prediction has `lam = 1`.
 
 ## 7. Tooling
 
@@ -328,9 +348,8 @@ Same conventions as hompack-python where they apply:
 
 ## 8. Testing and SciPy readiness
 
-1. **Parity.** Steps, evaluation counts, arc length and solution compared with hompack, on the
-   problems of its Fortran test suite. The verification of the solution adds one to three
-   evaluations. Reference values are stored in the repo, with the script
+1. **Parity.** Evaluation counts and arc length before the last step, and solution, compared with
+   hompack, on the problems of its Fortran test suite. The last step is different (section 5). Reference values are stored in the repo, with the script
    that generates them, so the tests need no Fortran.
 2. **Failures.** Every status code reached by at least one test.
 3. **Contract.** Argument validation, exceptions, callbacks, copies of arrays, threads, nested

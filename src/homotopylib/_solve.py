@@ -778,8 +778,10 @@ def track_curve(
     respect to ``x`` must be nonsingular. `x0` is not checked: if it is not a solution,
     the first step goes to a nearby curve.
 
-    `rho` is only evaluated for ``lam`` between -1 and 2. Where it is not defined, it must
-    return NaN. The solver then tries a shorter step.
+    The last step ends exactly at ``lam = 1``, so `rho` can be undefined beyond it.
+    However, the iterations of the corrector can leave the interval from 0 to 1, up to -1
+    and 2. Where `rho` is not defined, it must return NaN. The solver then tries a shorter
+    step.
 
     A long step can jump over turning points of the curve. Reduce `max_step` if they are
     of interest.

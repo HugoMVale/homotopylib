@@ -8,7 +8,13 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
-from problems import PROBLEMS, assert_same_evaluations, hompack_max_step, laplacian
+from problems import (
+    PROBLEMS,
+    assert_same_path,
+    hompack_max_step,
+    laplacian,
+    solve_and_record,
+)
 from scipy.sparse.linalg import gmres, spilu, splu
 
 import homotopylib
@@ -63,13 +69,16 @@ def test_same_path_as_hompack(problem, mode):
     reference = REFERENCE["problems"][problem.name][mode]
     max_step = hompack_max_step(problem)
     if mode == "analytical":
-        result = solve(problem, jac=problem.jac, max_step=max_step)
+        options = {"jac": problem.jac}
     else:
-        result = solve(problem, jac_sparsity=problem.sparsity, max_step=max_step)
+        options = {"jac_sparsity": problem.sparsity}
+    result, last = solve_and_record(solve, problem, max_step=max_step, **options)
     assert result.success
-    # No problem has more than 11 groups of columns
-    assert_same_evaluations(result, reference, group=0 if mode == "analytical" else 12)
-    assert_allclose(result.arc_length, reference["arc_length"], rtol=1e-8)
+    if mode == "analytical":
+        assert_same_path(result, last, reference)
+    else:
+        # No problem has more than 11 groups of columns
+        assert_same_path(result, last, reference, group=12, arc_rtol=1e-6)
     assert_allclose(np.linalg.norm(result.x), reference["x_norm"], rtol=1e-8)
     assert_allclose(np.max(result.x), reference["x_max"], rtol=1e-8)
 
@@ -489,13 +498,13 @@ def test_iterative_solver(problem):
     """The path is that of hompack with GMRES, and the solution that of `'direct'`."""
     reference = REFERENCE["problems"][problem.name]["iterative"]
     max_step = hompack_max_step(problem)
-    result = solve(problem, jac=problem.jac, linear_solver="iterative", max_step=max_step)
+    result, last = solve_and_record(
+        solve, problem, jac=problem.jac, linear_solver="iterative", max_step=max_step
+    )
     assert result.success
     # Systems that are not solved accurately can need one more iteration
     spare = 1 + reference["njev"] // 100
-    assert result.nit == reference["nit"]
-    assert_allclose(result.nfev, reference["nfev"], atol=4 + spare)
-    assert_allclose(result.njev, reference["njev"], atol=2 + spare)
+    assert_same_path(result, last, reference, spare=spare)
     expected = solve(problem, jac=problem.jac)
     assert_allclose(result.x, expected.x, rtol=1e-8, atol=1e-9)
 

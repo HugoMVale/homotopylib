@@ -11,7 +11,7 @@ import numpy as np
 import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
-from problems import PROBLEMS, assert_same_evaluations, brown_f, brown_jac
+from problems import PROBLEMS, assert_same_path, brown_f, brown_jac, solve_and_record
 from scipy.optimize import OptimizeResult, OptimizeWarning
 
 import homotopylib
@@ -20,7 +20,7 @@ from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind
 from homotopylib._numerics import is_finite
 from homotopylib._result import MESSAGES, SolveFailure, Status
-from homotopylib._tracker import Settings, Tracker, _interpolate_end
+from homotopylib._tracker import Settings, Tracker
 
 REFERENCE = json.loads((Path(__file__).parent / "reference" / "hompack.json").read_text())
 DENSE = [problem for problem in PROBLEMS.values() if problem.sparsity is None]
@@ -52,12 +52,11 @@ def cubic_jac(x):
 def test_same_path_as_hompack(problem):
     """The steps and the curve are those of the Fortran library."""
     reference = REFERENCE["problems"][problem.name]["analytical"]
-    result = solver(problem)(
-        problem.fun, problem.x0, jac=problem.jac, **problem.tolerances
+    result, last = solve_and_record(
+        solver(problem), problem.fun, problem.x0, jac=problem.jac, **problem.tolerances
     )
     assert result.success
-    assert_same_evaluations(result, reference)
-    assert_allclose(result.arc_length, reference["arc_length"], rtol=1e-8)
+    assert_same_path(result, last, reference)
     assert_allclose(result.x, reference["x"], rtol=1e-9)
     assert result.lam == 1.0
 
@@ -243,11 +242,7 @@ SCRIPTED_SETTINGS = Settings(
 
 
 class ScriptedCorrector:
-    """Corrector that moves the estimates of the end point to given points."""
-
-    def __init__(self, points):
-        self._points = iter(points)
-        self.estimates = []
+    """Corrector of a straight curve, where every prediction is right."""
 
     def tangent(self, y, previous):
         """Keep the direction."""
@@ -261,59 +256,26 @@ class ScriptedCorrector:
         """Accept every point."""
         return 0.0
 
-    def begin_final_search(self, y, yp):
-        """Do nothing."""
-
-    def correct(self, z, yp):
-        """Move to the next point."""
-        self.estimates.append(z)
-        return next(self._points) - z
-
     def correct_at_end(self, z):
         """Accept the end point."""
         return np.zeros_like(z)
 
 
-@pytest.mark.parametrize(
-    ("points", "estimate"),
-    [
-        # From (0.8, 0) and (1.2, 0). The secant through the points on the same side goes
-        # too far, so the point on the other side is used
-        ([(1.15, 5.0), (1.0, 5.0)], (1.0, 5.0 * 4 / 7)),
-        # The secant is not defined
-        ([(1.2, 3.0), (1.0, 3.0)], (1.0, 1.5)),
-        # The secant between points on both sides
-        ([(0.9, 3.0), (1.0, 3.0)], (1.0, 2.0)),
-    ],
-)
-def test_estimates_of_the_end_point(points, estimate):
-    """The estimates stay between the points on both sides of `lam = 1`."""
-    corrector = ScriptedCorrector([*points, estimate, estimate])
-    tracker = Tracker(corrector, np.zeros(1), SCRIPTED_SETTINGS)
-    assert tracker.run() is Status.SUCCESS
-    assert_allclose(corrector.estimates[0], (1.0, 0.0))
-    assert_allclose(corrector.estimates[1], estimate)
+class NeverConverges(ScriptedCorrector):
+    """Corrector that keeps moving the solution."""
 
-
-def test_last_point_on_the_other_side():
-    """The bracket uses the last point on the other side, not the first one."""
-    # The second estimate goes to (0.92, 8), on the same side as (0.9, 3). The secant goes
-    # too far, and the last point on the other side is (1.2, 0)
-    estimate = (1.0, 8 - 8 * 0.08 / 0.28)
-    points = [(0.9, 3.0), (0.92, 8.0), estimate, estimate]
-    corrector = ScriptedCorrector(points)
-    tracker = Tracker(corrector, np.zeros(1), SCRIPTED_SETTINGS)
-    assert tracker.run() is Status.SUCCESS
-    assert_allclose(corrector.estimates[2], estimate)
+    def correct_at_end(self, z):
+        """Move forever."""
+        return np.array([0.0, 1.0])
 
 
 def test_end_point_failure():
-    """The solve fails if the corrector keeps moving the end point."""
-    corrector = ScriptedCorrector((1.0, float(i)) for i in itertools.count(1))
-    tracker = Tracker(corrector, np.zeros(1), SCRIPTED_SETTINGS)
+    """The solve fails if the solution is not found, even after shorter steps."""
+    tracker = Tracker(NeverConverges(), np.zeros(1), SCRIPTED_SETTINGS)
     assert tracker.run() is Status.CORRECTOR_FAILED
     # The last point is still the one before the failed step
-    assert_allclose(tracker.y, (1.0 - tracker._min_h, 0.0), atol=1e-14)
+    assert tracker.y[0] < 1
+    assert_allclose(tracker.y, (1.0, 0.0), atol=1e-14)
 
 
 def noisy_cubic(noise):
@@ -326,7 +288,6 @@ class FinalCorrector(ScriptedCorrector):
     """Corrector that makes given steps at `lam = 1`."""
 
     def __init__(self, steps):
-        super().__init__(itertools.repeat((1.0, 0.0)))
         self._steps = itertools.chain(steps, itertools.repeat(1e3))
         self.points = []
 
@@ -374,7 +335,6 @@ class DistantSolution(ScriptedCorrector):
     """Corrector that always finds the same solution at `lam = 1`."""
 
     def __init__(self, solution):
-        super().__init__(itertools.repeat((1.0, 0.0)))
         self._solution = solution
 
     def correct_at_end(self, z):
@@ -383,24 +343,84 @@ class DistantSolution(ScriptedCorrector):
 
 
 @pytest.mark.parametrize("any_solution", [False, True])
-@pytest.mark.parametrize("solution", [0.3, 10.0])
+@pytest.mark.parametrize("solution", [0.1, 0.3])
 def test_distance_to_the_last_solution(solution, any_solution):
-    """A solution farther than the last step, 0.4, can be on another curve."""
+    """A solution farther than the last step, 0.2, can be on another curve."""
     settings = dataclasses.replace(SCRIPTED_SETTINGS, any_solution=any_solution)
     tracker = Tracker(DistantSolution(solution), np.zeros(1), settings)
     status = tracker.run()
-    if any_solution or solution < 0.4:
+    if any_solution or solution < 0.2:
         assert status is Status.SUCCESS
         assert_allclose(tracker.y, [1.0, solution])
     else:
         assert status is Status.CORRECTOR_FAILED
 
 
+class LastPoint(ScriptedCorrector):
+    """Corrector with a given tangent along the curve, and another at `lam = 1`."""
+
+    def __init__(self, along, at_end, solution):
+        self._along = along
+        self._at_end = at_end
+        self._solution = solution
+
+    def tangent(self, y, previous):
+        """Return the tangent of the place."""
+        angle = np.radians(self._at_end if y[0] == 1 else self._along)
+        return np.array([np.cos(angle), np.sin(angle)])
+
+    def correct_at_end(self, z):
+        """Go to the solution."""
+        return np.array([0.0, self._solution - z[1]])
+
+
+@pytest.mark.parametrize("any_solution", [False, True])
+@pytest.mark.parametrize(
+    ("along", "at_end", "solution", "on_curve"),
+    [
+        (80, 85, 5.67, True),
+        # `lam` decreases at the solution
+        (80, 95, 5.67, False),
+        # The tangent turns too much
+        (0, 70, 0.0, False),
+        # The last step, from (0.97, 5.51) to (1, 5.52), is not along the tangent
+        (80, 80, 5.52, False),
+    ],
+)
+def test_solution_must_be_on_the_curve(along, at_end, solution, on_curve, any_solution):
+    """The solution is checked like any other point, unless any solution is good."""
+    settings = dataclasses.replace(SCRIPTED_SETTINGS, any_solution=any_solution)
+    tracker = Tracker(LastPoint(along, at_end, solution), np.zeros(1), settings)
+    expected = Status.SUCCESS if on_curve or any_solution else Status.CORRECTOR_FAILED
+    assert tracker.run() is expected
+    assert (tracker.y[0] == 1) == (expected is Status.SUCCESS)
+
+
+class Overshoot(ScriptedCorrector):
+    """Corrector that moves points close to `lam = 1` beyond it."""
+
+    def correct_prediction(self, y, yp, z, rtol, atol, rebuild):
+        """Move the point."""
+        return z + np.array([0.3, 0.0]) if z[0] > 0.75 else z
+
+
+def test_corrector_that_goes_beyond_one():
+    """The solution is then searched from the corrected point."""
+    points = []
+
+    def report(tracker):
+        points.append(tracker.y[0])
+        return False
+
+    tracker = Tracker(Overshoot(), np.zeros(1), SCRIPTED_SETTINGS, report)
+    assert tracker.run() is Status.SUCCESS
+    assert_allclose(points, [0.4, 1.0])
+
+
 class Rejected(ScriptedCorrector):
     """Corrector whose points are only good if the steps are short."""
 
     def __init__(self, reason):
-        super().__init__(itertools.repeat((1.0, 0.0)))
         self._reason = reason
         self._length = 0.0
 
@@ -429,7 +449,8 @@ def test_points_that_are_not_on_the_curve(reason):
     tracker = Tracker(Rejected(reason), np.zeros(1), SCRIPTED_SETTINGS, report)
     assert tracker.run() is Status.SUCCESS
     assert len(points) > 10
-    assert np.linalg.norm(np.diff(points, axis=0), axis=1).max() <= 0.05
+    # The last step is not a prediction that has to be corrected
+    assert np.linalg.norm(np.diff(points[:-1], axis=0), axis=1).max() <= 0.05
     assert_allclose([point[1] for point in points], 0.0)
 
 
@@ -941,24 +962,6 @@ def test_nonfinite_curves(bad, sparse):
     )
     assert result.status == Status.NONFINITE
     assert_allclose(result.lam, 0.3, atol=1e-6)
-
-
-def test_interpolation_that_ends_at_one():
-    """Rounding errors at the end of the interval do not matter."""
-    rng = np.random.default_rng(0)
-    for _ in range(1000):
-        start, *slopes = rng.uniform([0, 0.2, 0.2], 1)
-        length = (1 - start) * rng.uniform(1, 3)
-        s = _interpolate_end(
-            np.array([start, 0.0]),
-            np.array([slopes[0], 0.0]),
-            np.array([1.0, 0.0]),
-            np.array([slopes[1], 0.0]),
-            length,
-            1e-10,
-            1e-10,
-        )
-        assert 0 <= s <= length
 
 
 def test_norm_that_overflows():
