@@ -32,6 +32,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 | R6 Documentation | R5 | done |
 | A1 Noisy functions | R6 | done |
 | A2 Last step | A1 | done |
+| A3 Steps of large problems | A2 | done |
 
 ## M0 Design and plan
 
@@ -210,6 +211,14 @@ of hompack on the reference problems.
 **Done when** a map that is NaN outside [0, 1] is solved, and the path before the last step is still that
 of hompack.
 
+### A3 Steps of large problems
+
+- [x] The formula for the length of the steps takes into account how many unknowns change
+- [x] Tests that the number of steps does not depend on the number of unknowns
+
+**Done when** the number of steps of a system of equal equations does not depend on their number, and the
+steps are still those of hompack on the reference problems.
+
 ## Decision log
 
 | Date | Decision | Reason |
@@ -251,3 +260,4 @@ of hompack.
 | 2026-12-26 | The map of `track_curve` is only evaluated for `lam` between -1 and 2 | It may not have a meaning elsewhere, and the iterations of the corrector can go very far |
 | 2026-12-29 | `fun_eps` is given by the user, with double precision as the default. The noise is not estimated | Hugo: the user provides the function, and is responsible for knowing its noise |
 | 2026-12-29 | The last step ends at `lam = 1`, unlike in hompack | More curves are solved, with fewer wrong branches and evaluations, and the map can be undefined beyond 1. Hugo: parity is not needed where there is a solid reason for a better approach |
+| 2026-12-29 | The scale of the steps depends on the number of unknowns that change, found from the tangent, and not on `sqrt(n)` | With `sqrt(n)`, the steps are too long if only a few unknowns change, and more turning points are missed |

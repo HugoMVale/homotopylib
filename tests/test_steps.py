@@ -192,6 +192,34 @@ def test_max_step_of_large_problems():
     assert_allclose(lengths.max(), 2.0, rtol=0.05)
 
 
+def test_steps_do_not_depend_on_the_number_of_unknowns():
+    """If all the unknowns change together, the curve is only longer."""
+    steps = []
+    for n in (100, 1_000, 10_000, 100_000):
+        result = root(
+            lambda x: x**3 + x - 10,
+            np.zeros(n),
+            jac=lambda x: sp.diags_array(3 * x**2 + 1),
+        )
+        assert result.success
+        assert_allclose(result.x, 2.0, rtol=1e-9)
+        steps.append(result.nit)
+    assert max(steps) <= min(steps) + 2
+
+
+@pytest.mark.parametrize("n", [1, 100, 10_000])
+def test_spread(n):
+    """Only the unknowns that change make the curve longer."""
+    settings = _solve._validate_settings(Kind.CURVE, n, **DEFAULTS)
+    tracker = Tracker(Turning(), np.zeros(n), settings)  # pyrefly: ignore[bad-argument-type]
+    for moving in {1, n // 4 + 1, n}:
+        # The unknowns can also decrease
+        for sign in (1, -1):
+            size = sign / np.sqrt(moving)
+            tracker._yp = np.where(np.arange(n + 1) < moving, size, 0.0)
+            assert_allclose(tracker._spread, max(1.0, 0.1 * np.sqrt(moving)))
+
+
 def test_steps_along_a_straight_line():
     """Without curvature, the steps have a length that depends on the tolerances."""
     lengths = step_lengths(

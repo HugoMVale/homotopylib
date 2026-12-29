@@ -168,6 +168,16 @@ class Tracker:
             relative = settings.max_step / slope
         return max(settings.max_step, relative)
 
+    @property
+    def _spread(self) -> float:
+        """How much longer the curve is because many unknowns change together.
+
+        If `m` elements of the unit tangent are equal, they are `1/sqrt(m)`. Thus, this is
+        `0.1*sqrt(m)`, like the usual maximum step, but without the unknowns that do not
+        change. They do not make the curve longer.
+        """
+        return max(1.0, 0.1 / float(np.abs(self._yp).max()))
+
     def _ensure_possible_step(self) -> None:
         """Increase the step size and the tolerances that roundoff makes meaningless."""
         self._h = max(self._h, self._min_h)
@@ -202,8 +212,10 @@ class Tracker:
         self.nit += 1
 
         # Size of the next step, from the ideal error of the predictor and an estimate of
-        # the curvature. Both depend on the scale of the curve, judged by the longest step
-        scale = max(1.0, self._max_h / settings.usual_max_step)
+        # the curvature. Both depend on the scale of the curve, which grows with the size
+        # of `x`, judged by the longest step, and with the number of unknowns that change
+        relative = self._max_h / settings.usual_max_step
+        scale = max(1.0, relative * self._spread)
         tolerance = self._track_atol + self._track_rtol * norm(self.y)
         error = min(length / 2, scale * (tolerance / scale) ** 0.25)
         curvature_old = self._curvature
