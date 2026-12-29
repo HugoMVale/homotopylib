@@ -30,7 +30,7 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
    * - -4
      - The corrector did not converge
      - Check the Jacobian, if it is your own, and set the scales. If the function is noisy, set
-       ``epsf`` (see below). If ``lam`` is close to 1, the equations may have infinitely many
+       ``fun_eps`` (see below). If ``lam`` is close to 1, the equations may have infinitely many
        solutions, for example because one is repeated.
    * - -5
      - NaN or Inf
@@ -65,14 +65,14 @@ full double precision.
 .. important::
 
    If your function contains numerical noise, and the Jacobian is approximated by ``'2-point'``
-   (the default) or ``'3-point'``, it is critical to set ``epsf`` to about ``10**-n``, where ``n``
-   is the number of accurate digits in the values that it returns. Otherwise, the solve can fail,
-   or even report a wrong solution as a success.
+   (the default) or ``'3-point'``, it is critical to set ``fun_eps`` to about ``10**-n``, where
+   ``n`` is the number of accurate digits in the values that it returns. Otherwise, the solve can
+   fail, or even report a wrong solution as a success.
 
 The digits are relative to the typical size of ``fun``, which is that of its terms, and not to its
 value near the solution, which is almost zero. A rough estimate is enough. The tolerances matter
 too, because the solution cannot be more accurate than the function: set ``rtol`` and ``atol`` to
-about ``100*epsf``.
+about ``100*fun_eps``.
 
 This function has terms of size 10 and errors of 1e-4, so about 5 digits are accurate:
 
@@ -81,14 +81,14 @@ This function has terms of size 10 and errors of 1e-4, so about 5 digits are acc
 >>> rng = np.random.default_rng(0)
 >>> def noisy(x):
 ...     return x**3 - 8 + 1e-4*rng.uniform(-1, 1, x.size)
->>> sol = root(noisy, [1.0, 3.0], epsf=1e-5, rtol=1e-3, atol=1e-3)
+>>> sol = root(noisy, [1.0, 3.0], fun_eps=1e-5, rtol=1e-3, atol=1e-3)
 >>> sol.success
 True
 >>> np.round(sol.x, 3)
 array([2., 2.])
 
 If this is not enough, reduce the noise, or use ``jac='3-point'``, which is less sensitive to it.
-You can also give the solver your own Jacobian, which can be approximate, and needs no ``epsf``.
+You can also give the solver your own Jacobian, which can be approximate, and needs no ``fun_eps``.
 
 Functions with a limited domain
 -------------------------------

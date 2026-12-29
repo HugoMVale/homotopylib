@@ -192,11 +192,11 @@ natural units, for every kind of Jacobian and both linear solvers.
 
 ### A1 Noisy functions
 
-- [x] `epsf`, the relative precision of the function, for the steps of finite differences
+- [x] `fun_eps`, the relative precision of the function, for the steps of finite differences
 - [x] Tests of noisy functions with finite differences, dense and sparse
-- [x] Documentation: `epsf` is critical if the function contains numerical noise
+- [x] Documentation: `fun_eps` is critical if the function contains numerical noise
 
-**Done when** noisy functions are solved with the right `epsf`, and the steps without it are still those
+**Done when** noisy functions are solved with the right `fun_eps`, and the steps without it are still those
 of hompack on the reference problems.
 
 ## Decision log
@@ -238,4 +238,4 @@ of hompack on the reference problems.
 | 2026-12-26 | `track_curve` has no `fun_scale` | The size of `rho` does not change the curve |
 | 2026-12-26 | The iterative solver scales only the rows | Scaling the columns too made no difference to the problems solved, and took 18% more iterations |
 | 2026-12-26 | The map of `track_curve` is only evaluated for `lam` between -1 and 2 | It may not have a meaning elsewhere, and the iterations of the corrector can go very far |
-| 2026-12-29 | `epsf` is given by the user, with double precision as the default. The noise is not estimated | Hugo: the user provides the function, and is responsible for knowing its noise |
+| 2026-12-29 | `fun_eps` is given by the user, with double precision as the default. The noise is not estimated | Hugo: the user provides the function, and is responsible for knowing its noise |

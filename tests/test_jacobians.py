@@ -296,7 +296,7 @@ def test_steps_from_the_precision(method, power):
         return x.copy()
 
     x = np.array([5.0])
-    approximate_jacobian(fun, x, x, method, epsf=1e-6)
+    approximate_jacobian(fun, x, x, method, fun_eps=1e-6)
     assert_allclose(np.abs(np.array(points) - 5.0), 5.0 * 1e-6**power, rtol=1e-12)
 
 
@@ -322,11 +322,11 @@ NOISY_PROBLEMS = {
 }
 
 
-@pytest.mark.parametrize("epsf", [1e-6, 1e-5, 1e-4])
+@pytest.mark.parametrize("fun_eps", [1e-6, 1e-5, 1e-4])
 @pytest.mark.parametrize("sparsity", [None, np.eye(2)], ids=["dense", "sparse"])
 @pytest.mark.parametrize("method", ["2-point", "3-point"])
 @pytest.mark.parametrize("name", NOISY_PROBLEMS)
-def test_noisy_function(name, method, sparsity, epsf):
+def test_noisy_function(name, method, sparsity, fun_eps):
     """Noisy functions are solved if their precision is given, even if roughly."""
     solver, fun = NOISY_PROBLEMS[name]
     for seed in range(10):
@@ -335,7 +335,7 @@ def test_noisy_function(name, method, sparsity, epsf):
             [0, 0],
             jac=method,
             jac_sparsity=sparsity,
-            epsf=epsf,
+            fun_eps=fun_eps,
             rtol=1e-3,
             atol=1e-3,
         )
@@ -352,8 +352,10 @@ def test_default_precision(method, sparsity):
         return x**3 + x - np.arange(5)
 
     default = root(fun, np.zeros(5), jac=method, jac_sparsity=sparsity)
-    for epsf in (EPS, 1e-16):
-        result = root(fun, np.zeros(5), jac=method, jac_sparsity=sparsity, epsf=epsf)
+    for fun_eps in (EPS, 1e-16):
+        result = root(
+            fun, np.zeros(5), jac=method, jac_sparsity=sparsity, fun_eps=fun_eps
+        )
         assert_array_equal(default.x, result.x)
         assert default.nfev == result.nfev
 
@@ -369,20 +371,20 @@ def test_long_steps_stay_in_the_interval(method, lam):
         return y[:1].copy()
 
     y = np.array([lam])
-    jac = approximate_jacobian(fun, y, y, method, epsf=0.9, unit_interval=True)
+    jac = approximate_jacobian(fun, y, y, method, fun_eps=0.9, unit_interval=True)
     assert_allclose(jac, 1.0)
     assert 0 <= min(lams) <= max(lams) <= 1
 
 
-@pytest.mark.parametrize("epsf", [0.0, -1e-3, 1.0, np.inf, np.nan])
-def test_invalid_precision(epsf):
+@pytest.mark.parametrize("fun_eps", [0.0, -1e-3, 1.0, np.inf, np.nan])
+def test_invalid_precision(fun_eps):
     """The precision must be between 0 and 1."""
-    with pytest.raises(ValueError, match="`epsf` must be"):
-        root(brown_f, np.zeros(5), epsf=epsf)
+    with pytest.raises(ValueError, match="`fun_eps` must be"):
+        root(brown_f, np.zeros(5), fun_eps=fun_eps)
 
 
 @pytest.mark.parametrize("jac", ["cs", "jax", "autograd", brown_jac])
 def test_precision_that_would_be_ignored(jac):
     """The precision is only accepted with finite differences."""
-    with pytest.raises(ValueError, match="`epsf` requires"):
-        root(brown_f, np.zeros(5), jac=jac, epsf=1e-6)
+    with pytest.raises(ValueError, match="`fun_eps` requires"):
+        root(brown_f, np.zeros(5), jac=jac, fun_eps=1e-6)

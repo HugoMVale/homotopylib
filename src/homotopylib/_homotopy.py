@@ -122,7 +122,7 @@ class Homotopy:
         Size of each unknown.
     fun_scale : F64Array or None
         Size of each element of `fun`. It must be equal to `x_scale` for fixed points.
-    epsf : float
+    fun_eps : float
         Relative precision of the values of `fun`, for finite differences.
 
     Attributes
@@ -148,7 +148,7 @@ class Homotopy:
         sparsity: Sparsity | None = None,
         x_scale: F64Array | None = None,
         fun_scale: F64Array | None = None,
-        epsf: float = EPS,
+        fun_eps: float = EPS,
     ) -> None:
         self.kind = kind
         self.x0 = x0
@@ -162,7 +162,7 @@ class Homotopy:
         self._sparsity = sparsity
         self._x_scale = x_scale
         self._fun_scale = fun_scale
-        self._epsf = epsf
+        self._fun_eps = fun_eps
         self._first_value: F64Array | None = None
         self._first_jacobian: Any = None
         if callable(jac):
@@ -360,9 +360,11 @@ class Homotopy:
             return self._convert(self._call_jacobian(y))
         x = y[1:]
         if self._sparsity is None:
-            return approximate_jacobian(self._call, x, value, self._jac, epsf=self._epsf)
+            return approximate_jacobian(
+                self._call, x, value, self._jac, fun_eps=self._fun_eps
+            )
         return approximate_sparse_jacobian(
-            self._call, x, value, self._jac, self._sparsity, epsf=self._epsf
+            self._call, x, value, self._jac, self._sparsity, fun_eps=self._fun_eps
         )[1]
 
     def _linearize_curve(self, y: F64Array, rho: F64Array | None) -> Linearization:
@@ -378,7 +380,12 @@ class Homotopy:
             assert rho is not None
             if self._sparsity is None:
                 both = approximate_jacobian(
-                    self._call, y, rho, self._jac, epsf=self._epsf, unit_interval=True
+                    self._call,
+                    y,
+                    rho,
+                    self._jac,
+                    fun_eps=self._fun_eps,
+                    unit_interval=True,
                 )
                 drho_dlam, jac = both[:, 0], both[:, 1:]
             else:
@@ -388,7 +395,7 @@ class Homotopy:
                     rho,
                     self._jac,
                     self._sparsity,
-                    epsf=self._epsf,
+                    fun_eps=self._fun_eps,
                     unit_interval=True,
                 )
                 assert drho_dlam is not None

@@ -34,7 +34,7 @@ A small error in the Jacobian hardly affects the accuracy of the solution, which
 values of ``fun``. It makes the solver slower, and a large one makes it fail.
 
 The default steps of the finite differences are for functions that are accurate to all digits. If
-yours contains numerical noise, it is critical to set ``epsf``; see :doc:`troubleshooting`.
+yours contains numerical noise, it is critical to set ``fun_eps``; see :doc:`troubleshooting`.
 
 Your own function
 -----------------
