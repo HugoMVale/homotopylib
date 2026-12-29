@@ -27,6 +27,7 @@ def solve(
 ) -> dict[str, Any]:
     """Solve a problem with the quasi-Newton method, and return what is compared."""
     tolerances = dict(problem.tolerances)
+    steps: list[Any] = []
     common: dict[str, Any] = {
         "jac_sparsity": problem.sparsity,
         "linear_solver": linear_solver,
@@ -34,6 +35,7 @@ def solve(
         "max_steps": 5000,
         "rtol": tolerances.pop("rtol", None),
         "atol": tolerances.pop("atol", None),
+        "callback": steps.append,
         "options": hompack.QuasiNewtonOptions(**tolerances),
     }
     fun, jac = problem.fun, problem.jac
@@ -55,6 +57,9 @@ def solve(
         "nfev": result.nfev,
         "njev": result.njev,
         "arc_length": result.arc_length,
+        "last_steps": {
+            step.step: [step.nfev, step.njev, step.arc_length] for step in steps[-6:]
+        },
         "x_norm": float(np.linalg.norm(result.x)),
         "x_max": float(np.max(result.x)),
         "x": result.x.tolist() if result.x.size <= 10 else None,

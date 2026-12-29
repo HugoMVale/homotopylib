@@ -35,14 +35,13 @@ def main() -> None:
     """Solve the example, and plot the curve."""
     start = root(balance, 300.0, args=(TAU_0,), x_scale=100)
     points = [(0.0, start.x[0])]
-    sol = track_curve(
+    track_curve(
         lambda lam, x: balance(x, residence_time(lam)),
         start.x,
         x_scale=100,
         max_step=0.1,
         callback=lambda step: points.append((step.lam, step.x[0])),
     )
-    points[-1] = (sol.lam, sol.x[0])
     lam, temperature = np.array(points).T
     tau = residence_time(lam)
     turns = np.flatnonzero(np.diff(np.sign(np.diff(tau)))) + 1

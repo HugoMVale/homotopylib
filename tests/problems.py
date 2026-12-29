@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 import scipy.sparse as sp
+from numpy.testing import assert_allclose
 
 if TYPE_CHECKING:
     # The script that generates the reference data runs without the package
@@ -214,14 +215,37 @@ def hompack_max_step(problem: Problem) -> float:
     return max(1.0, 0.1 * np.sqrt(problem.x0.size))
 
 
-def assert_same_evaluations(
-    result: Any, reference: dict[str, Any], group: int = 0
-) -> None:
-    """Check that the steps and the evaluations are those of hompack.
+def solve_and_record(solver: Any, *args: Any, **kwargs: Any) -> tuple[Any, Any]:
+    """Solve a problem, and also return the point before the last step."""
+    steps: list[Any] = []
+    result = solver(*args, **kwargs, callback=steps.append)
+    return result, steps[-2]
 
-    The solution is verified after the last step, unlike in hompack, with one or two
-    Jacobians. Each of them takes `group` evaluations, or a call of the Jacobian if zero.
+
+def assert_same_path(
+    result: Any,
+    last: Any,
+    reference: dict[str, Any],
+    *,
+    group: int = 0,
+    spare: int = 1,
+    arc_rtol: float = 1e-8,
+) -> None:
+    """Check that the path until `last`, before the last step, is that of hompack.
+
+    Equal totals up to a point mean that all the steps before it are equal too. The last
+    step is different: here it ends at `lam = 1`, while hompack goes beyond, and then
+    searches backwards. Therefore, hompack can need more steps, but never fewer.
+
+    A Jacobian takes `group` evaluations, or a call of the Jacobian if zero. `spare` is a
+    tolerance for the number of iterations: `fun` can be called once more at the start,
+    and a step that failed can have taken one iteration more or less.
     """
-    assert result.nit == reference["nit"]
-    assert 0 <= result.njev - reference["njev"] <= (0 if group else 2)
-    assert 0 < result.nfev - reference["nfev"] <= 4 + 2 * group
+    nfev, njev, arc_length = reference["last_steps"][str(last.nit)]
+    assert_allclose(last.nfev, nfev, rtol=0, atol=spare * max(group, 1))
+    assert_allclose(last.njev, njev, rtol=0, atol=spare)
+    assert_allclose(last.arc_length, arc_length, rtol=arc_rtol)
+    # The last step is not expensive
+    assert result.nit <= reference["nit"]
+    assert result.nfev <= reference["nfev"] + 2 * group + spare + 4
+    assert result.njev <= reference["njev"] + spare + 4

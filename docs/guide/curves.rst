@@ -81,7 +81,7 @@ to 10 s. The range covers several orders of magnitude, so its logarithm is a bet
 ...     return tau_0*(tau_1/tau_0)**lam
 
 The solution at the start of the range comes from `~homotopylib.root`. The callback does not
-receive the starting point, and the last point is beyond the end of the range:
+receive the starting point. The last point that it receives is the solution at the end:
 
 >>> start = root(balance, 300.0, args=(tau_0,), x_scale=100)
 >>> points = [(0.0, start.x[0])]
@@ -90,7 +90,6 @@ receive the starting point, and the last point is beyond the end of the range:
 ...                   callback=lambda step: points.append((step.lam, step.x[0])))
 >>> sol.success
 True
->>> points[-1] = (sol.lam, sol.x[0])
 >>> lam, T = np.array(points).T
 >>> tau = residence_time(lam)
 >>> turns = np.flatnonzero(np.diff(np.sign(np.diff(tau)))) + 1
@@ -112,8 +111,8 @@ solution at 10 s, but none of the turning points.
 Limits of the parameter
 -----------------------
 
-The last step usually passes :math:`\lambda = 1`, and the iterations that return to the curve can
-go farther. ``rho`` is only evaluated for :math:`-1 \le \lambda \le 2`. If it is not defined in all
-this interval, it must return NaN where it is not; the solver then tries a shorter step. The
-approximations of the Jacobian do not leave the interval from 0 to 1, unless the point itself is
-outside.
+The last step ends exactly at :math:`\lambda = 1`, so ``rho`` does not have to be defined beyond it.
+However, the iterations that return to the curve can leave the interval from 0 to 1. ``rho`` is only
+evaluated for :math:`-1 \le \lambda \le 2`. Where it is not defined, it must return NaN; the solver
+then tries a shorter step. The approximations of the Jacobian do not leave the interval from 0 to 1,
+unless the point itself is outside.

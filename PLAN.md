@@ -31,6 +31,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 | R5 Tests and CI | R4 | done |
 | R6 Documentation | R5 | done |
 | A1 Noisy functions | R6 | done |
+| A2 Last step | A1 | done |
 
 ## M0 Design and plan
 
@@ -199,6 +200,16 @@ natural units, for every kind of Jacobian and both linear solvers.
 **Done when** noisy functions are solved with the right `fun_eps`, and the steps without it are still those
 of hompack on the reference problems.
 
+### A2 Last step
+
+- [x] The last step ends exactly at `lam = 1`, instead of going beyond and searching backwards
+- [x] `track_curve` checks that the solution is on the curve, as for any other point
+- [x] Tests of maps that are not defined beyond `lam = 1`
+- [x] Reference data with the last steps of hompack, to compare the path before the last step
+
+**Done when** a map that is NaN outside [0, 1] is solved, and the path before the last step is still that
+of hompack.
+
 ## Decision log
 
 | Date | Decision | Reason |
@@ -239,3 +250,4 @@ of hompack on the reference problems.
 | 2026-12-26 | The iterative solver scales only the rows | Scaling the columns too made no difference to the problems solved, and took 18% more iterations |
 | 2026-12-26 | The map of `track_curve` is only evaluated for `lam` between -1 and 2 | It may not have a meaning elsewhere, and the iterations of the corrector can go very far |
 | 2026-12-29 | `fun_eps` is given by the user, with double precision as the default. The noise is not estimated | Hugo: the user provides the function, and is responsible for knowing its noise |
+| 2026-12-29 | The last step ends at `lam = 1`, unlike in hompack | More curves are solved, with fewer wrong branches and evaluations, and the map can be undefined beyond 1. Hugo: parity is not needed where there is a solid reason for a better approach |

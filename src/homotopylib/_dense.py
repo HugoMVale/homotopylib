@@ -98,10 +98,6 @@ class DenseCorrector:
                 raise
         return None
 
-    def begin_final_search(self, y: F64Array, yp: F64Array) -> None:
-        """Prepare `correct` for the search of the point at `lam = 1`, from `y`."""
-        self._restart_at(y, yp)
-
     def correct(self, z: F64Array, yp: F64Array) -> F64Array:
         """Update the Jacobian with the map at `z`, and compute the step from there."""
         with np.errstate(all="ignore"):
