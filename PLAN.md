@@ -223,7 +223,7 @@ steps are still those of hompack on the reference problems.
 ### A4 Error at multiple roots
 
 - [x] The error of the solution is estimated from the rate of convergence of the Newton steps
-- [x] Tests of double, triple and fifth-order roots
+- [x] Tests of triple and fifth-order roots
 - [x] Documentation: what accuracy to expect if the Jacobian is singular at the solution
 
 **Done when** the reported tolerances are realistic at multiple roots, and nothing changes at the others.
