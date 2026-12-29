@@ -21,6 +21,16 @@ from homotopylib._sparse import SparseCorrector, create_linear_solver
 from homotopylib._tracker import Settings, Tracker
 from homotopylib._typing import F64Array, JacobianMethod, LinearSolverName, SparseLike
 
+_LARGE_GROWTH = 1e6
+"""Growth of `x` that suggests that the curve goes to infinity, if the solve fails."""
+
+_OTHER_CURVES = {
+    Kind.ROOT: "change the sign of `fun`, or the starting point",
+    Kind.FIXED_POINT: "solve `fun(x) - x = 0` with `root`, or change the starting point",
+    Kind.CURVE: "it may not reach `lam = 1`",
+}
+"""What to do if the curve goes to infinity."""
+
 
 def _validate_x0(x0: ArrayLike) -> F64Array:
     array = np.asarray(x0)
@@ -141,6 +151,19 @@ def _result(**fields: Any) -> OptimizeResult:
     return result
 
 
+def _describe(status: Status, kind: Kind, x0: F64Array, x: F64Array) -> str:
+    """Return the message of a status, with a hint if `x` has grown very much."""
+    message = MESSAGES[status]
+    if status in (Status.SUCCESS, Status.STOPPED):
+        return message
+    if np.abs(x).max() <= _LARGE_GROWTH * max(1.0, np.abs(x0).max()):
+        return message
+    return (
+        f"{message} `x` has become very large, so the curve probably goes to infinity: "
+        f"{_OTHER_CURVES[kind]}. If such large values are expected, set `x_scale`."
+    )
+
+
 def _solve(
     kind: Kind,
     fun: Callable[..., ArrayLike],
@@ -250,7 +273,7 @@ def _solve(
         **progress(tracker),
         success=status is Status.SUCCESS,
         status=int(status),
-        message=MESSAGES[status],
+        message=_describe(status, kind, x, tracker.y[1:]),
         fun=value,
         rtol=tracker.rtol,
         atol=tracker.atol,

@@ -525,6 +525,59 @@ def test_function_that_is_too_noisy():
     assert not result.success
 
 
+@pytest.mark.parametrize(
+    ("solve", "fun", "advice"),
+    [
+        (root, lambda x: 3 - x, "change the sign of `fun`"),
+        (root, lambda x: np.tanh(x) + 2, "change the sign of `fun`"),
+        (fixed_point, lambda x: 2 * x - 3, "with `root`"),
+        (track_curve, lambda lam, x: (0.5 - lam) * x - lam, "may not reach `lam = 1`"),
+    ],
+    ids=["pole", "no solution", "fixed point", "curve"],
+)
+def test_hint_if_the_curve_goes_to_infinity(solve, fun, advice):
+    """The message tells that `x` is very large, whatever the status."""
+    result = solve(fun, 0.0)
+    assert not result.success
+    assert result.message.startswith(MESSAGES[result.status])
+    assert "`x` has become very large" in result.message
+    assert advice in result.message
+
+
+def test_advice_if_the_curve_goes_to_infinity():
+    """The advice of the hint gives the solution."""
+    assert_allclose(root(lambda x: x - 3, 0.0).x, 3.0)
+    assert_allclose(root(lambda x: (2 * x - 3) - x, 0.0).x, 3.0)
+
+
+def test_no_hint_about_infinity():
+    """There is no hint if `x` is not large, compared to its start and its scale."""
+
+    def stop(result):
+        if result.x[0] < -1e7:
+            raise StopIteration
+
+    def fun(x):
+        return 3e9 - x
+
+    results = [
+        # The start is large
+        root(fun, 1e9, maxiter=5),
+        root(fun, 0.0, x_scale=1e9, fun_scale=1e9, maxiter=5),
+        # The equations are repeated
+        root(lambda x: [x[0] + x[1] - 1] * 2, [0.0, 0.0]),
+        # The user has stopped it
+        root(fun, 0.0, callback=stop),
+        # It is a solution
+        root(lambda x: x - 3e7, 0.0),
+    ]
+    # The third status depends on roundoff
+    assert [result.success for result in results] == [False] * 4 + [True]
+    assert results[3].status == Status.STOPPED
+    for result in results:
+        assert result.message == MESSAGES[result.status]
+
+
 def test_every_status_has_a_message():
     """Every status is described."""
     assert MESSAGES.keys() == set(Status)
