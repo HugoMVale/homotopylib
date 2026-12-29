@@ -57,6 +57,21 @@ def _validate_number(value: float, name: str, *, zero: bool = False) -> float:
     return value
 
 
+def _validate_fun_eps(
+    fun_eps: float | None, jac: Callable[..., Any] | JacobianMethod
+) -> float:
+    """Check the precision of the function, and substitute the default."""
+    if fun_eps is None:
+        return EPS
+    if jac != "2-point" and jac != "3-point":
+        raise ValueError("`fun_eps` requires `jac` to be None, '2-point' or '3-point'.")
+    fun_eps = float(fun_eps)
+    if not 0 < fun_eps < 1:
+        raise ValueError("`fun_eps` must be between 0 and 1.")
+    # For a function with 16 accurate digits, it can be slightly smaller
+    return max(fun_eps, EPS)
+
+
 def _validate_settings(
     kind: Kind,
     n: int,
@@ -133,6 +148,7 @@ def _solve(
     args: Any,
     jac: Callable[..., Any] | JacobianMethod | None,
     jac_sparsity: SparseLike | None,
+    fun_eps: float | None,
     x_scale: ArrayLike | None,
     fun_scale: ArrayLike | None,
     linear_solver: LinearSolverName,
@@ -149,6 +165,7 @@ def _solve(
     if not callable(jac) and not (isinstance(jac, str) and jac in METHODS + LIBRARIES):
         names = ", ".join(map(repr, METHODS + LIBRARIES))
         raise ValueError(f"`jac` must be callable, None, or one of: {names}.")
+    precision = _validate_fun_eps(fun_eps, jac)
     solver = create_linear_solver(linear_solver, linear_solver_options)
     if callback is not None and not callable(callback):
         raise TypeError("`callback` must be callable or None.")
@@ -174,7 +191,9 @@ def _solve(
         fun, jac = differentiate(jac, kind, fun, args, x.size, sparsity)
         args = ()
 
-    homotopy = Homotopy(kind, fun, jac, x, args, sparsity, x_scales, fun_scales)
+    homotopy = Homotopy(
+        kind, fun, jac, x, args, sparsity, x_scales, fun_scales, precision
+    )
     if homotopy.sparse:
         corrector = SparseCorrector(homotopy, solver)
     elif linear_solver == "direct":
@@ -245,6 +264,7 @@ def root(
     *,
     jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    fun_eps: float | None = None,
     x_scale: ArrayLike | None = None,
     fun_scale: ArrayLike | None = None,
     linear_solver: LinearSolverName = "direct",
@@ -303,6 +323,14 @@ def root(
         uses sparse linear algebra. Automatic differentiation uses the pattern too.
         It has no effect if `jac` is callable: what `jac` returns determines whether the
         Jacobian is sparse.
+    fun_eps : float, optional
+        Relative precision of the values of `fun`, which determines the steps of the
+        finite differences. If `fun` contains numerical noise, for example because it
+        solves a differential equation or another iterative problem, it is critical to set
+        `fun_eps` to about ``10**-n``, where ``n`` is the number of accurate digits in the
+        values that it returns, relative to their typical size. Otherwise, the solve can
+        fail, or report a wrong solution as a success. The default assumes that `fun` is
+        as accurate as double precision allows. Only for '2-point' and '3-point'.
     x_scale : array_like, optional
         Typical size of each unknown, a number or an array of shape (n,). Set it if the
         unknowns have different units, or are far from one. The solver works with
@@ -456,7 +484,8 @@ def root(
 
     The solution is verified with Newton steps at ``lam = 1``. If `fun` is noisy, they
     stop decreasing before the tolerances are reached. The solution is then accepted if
-    it is accurate enough, and `rtol` and `atol` are increased.
+    it is accurate enough, and `rtol` and `atol` are increased. With finite differences,
+    this verification is only reliable if `fun_eps` is not much smaller than the noise.
 
     `fun` can be evaluated far from the curve. If it is not defined there, it must return
     NaN. The solver then tries a shorter step. Exceptions raised by `fun`, `jac` or
@@ -510,6 +539,7 @@ def root(
         args,
         jac,
         jac_sparsity,
+        fun_eps,
         x_scale,
         fun_scale,
         linear_solver,
@@ -534,6 +564,7 @@ def fixed_point(
     *,
     jac: Callable[..., SparseLike] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    fun_eps: float | None = None,
     x_scale: ArrayLike | None = None,
     linear_solver: LinearSolverName = "direct",
     linear_solver_options: Mapping[str, Any] | None = None,
@@ -571,6 +602,10 @@ def fixed_point(
     jac_sparsity : {array_like, sparse array}, optional
         Sparsity pattern of the Jacobian, to approximate it with few evaluations; see
         `root`.
+    fun_eps : float, optional
+        Relative precision of the values of `fun`. If they contain numerical noise, it is
+        critical to set it to about ``10**-n``, where ``n`` is the number of accurate
+        digits; see `root`.
     x_scale : array_like, optional
         Typical size of each unknown; see `root`. It also applies to `fun`.
     linear_solver : {'direct', 'iterative'}, optional
@@ -628,6 +663,7 @@ def fixed_point(
         args,
         jac,
         jac_sparsity,
+        fun_eps,
         x_scale,
         None,
         linear_solver,
@@ -652,6 +688,7 @@ def track_curve(
     *,
     jac: Callable[..., tuple[ArrayLike, SparseLike]] | JacobianMethod | None = None,
     jac_sparsity: SparseLike | None = None,
+    fun_eps: float | None = None,
     x_scale: ArrayLike | None = None,
     linear_solver: LinearSolverName = "direct",
     linear_solver_options: Mapping[str, Any] | None = None,
@@ -691,6 +728,10 @@ def track_curve(
     jac_sparsity : {array_like, sparse array}, optional
         Sparsity pattern of the Jacobian with respect to ``x``, to approximate it with few
         evaluations; see `root`.
+    fun_eps : float, optional
+        Relative precision of the values of `rho`. If they contain numerical noise, it is
+        critical to set it to about ``10**-n``, where ``n`` is the number of accurate
+        digits; see `root`.
     x_scale : array_like, optional
         Typical size of each unknown; see `root`. The elements of `rho` need no scale,
         because their size does not change the curve.
@@ -766,6 +807,7 @@ def track_curve(
         args,
         jac,
         jac_sparsity,
+        fun_eps,
         x_scale,
         None,
         linear_solver,

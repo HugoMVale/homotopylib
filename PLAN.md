@@ -30,6 +30,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 | R4 Scaling | R3 | done |
 | R5 Tests and CI | R4 | done |
 | R6 Documentation | R5 | done |
+| A1 Noisy functions | R6 | done |
 
 ## M0 Design and plan
 
@@ -187,6 +188,17 @@ natural units, for every kind of Jacobian and both linear solvers.
 
 **Done when** each point of the newcomer review is fixed or explained.
 
+## Fixes after the audit before the release
+
+### A1 Noisy functions
+
+- [x] `fun_eps`, the relative precision of the function, for the steps of finite differences
+- [x] Tests of noisy functions with finite differences, dense and sparse
+- [x] Documentation: `fun_eps` is critical if the function contains numerical noise
+
+**Done when** noisy functions are solved with the right `fun_eps`, and the steps without it are still those
+of hompack on the reference problems.
+
 ## Decision log
 
 | Date | Decision | Reason |
@@ -226,3 +238,4 @@ natural units, for every kind of Jacobian and both linear solvers.
 | 2026-12-26 | `track_curve` has no `fun_scale` | The size of `rho` does not change the curve |
 | 2026-12-26 | The iterative solver scales only the rows | Scaling the columns too made no difference to the problems solved, and took 18% more iterations |
 | 2026-12-26 | The map of `track_curve` is only evaluated for `lam` between -1 and 2 | It may not have a meaning elsewhere, and the iterations of the corrector can go very far |
+| 2026-12-29 | `fun_eps` is given by the user, with double precision as the default. The noise is not estimated | Hugo: the user provides the function, and is responsible for knowing its noise |

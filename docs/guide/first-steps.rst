@@ -65,8 +65,9 @@ or return to :math:`\lambda = 0`.
 
 The guarantee is for the exact curve. The solver follows it in finite steps, and can fail if the
 function changes very fast, for example if it has an exponential with a large argument. A
-success, however, is always verified: the solver has found a point where Newton's method
-converges.
+success, however, is verified: the solver has found a point where Newton's method converges. If the
+function contains numerical noise, this is only reliable if you set ``fun_eps``; see
+:doc:`troubleshooting`.
 
 The sign of the function matters
 --------------------------------

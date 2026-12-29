@@ -56,7 +56,7 @@ of the solutions.
 ## 3. Public API
 
 ```python
-root(fun, x0, args=(), *, jac=None, jac_sparsity=None, x_scale=None, fun_scale=None,
+root(fun, x0, args=(), *, jac=None, jac_sparsity=None, fun_eps=None, x_scale=None, fun_scale=None,
      linear_solver='direct', linear_solver_options=None, rtol=1e-10, atol=1e-10,
      maxiter=1000, callback=None, track_rtol=None, track_atol=None,
      min_step=None, max_step=None, min_factor=0.1, max_factor=7.0) -> OptimizeResult
@@ -101,7 +101,7 @@ track_curve(rho, x0, args=(), *, ...same keywords, except fun_scale...) -> Optim
 
 | `jac` | Meaning |
 |:--|:--|
-| `None` or `'2-point'` | forward differences, with the same steps as hompack |
+| `None` or `'2-point'` | forward differences, with the same steps as hompack unless `fun_eps` is given |
 | `'3-point'` | central differences: more accurate, twice the cost |
 | `'cs'` | complex step: near machine precision, for analytic functions that accept complex input; an error if they return real numbers |
 | callable | user function, returning a dense or sparse matrix |
@@ -109,6 +109,19 @@ track_curve(rho, x0, args=(), *, ...same keywords, except fun_scale...) -> Optim
 
 The solver core only ever sees "evaluate the Jacobian at this point". Differentiation lives in
 separate modules, so the core never depends on an AD library.
+
+### Precision of the function
+
+The relative step of finite differences is `fun_eps**(1/2)` for `'2-point'` and `fun_eps**(1/3)` for
+`'3-point'`, where `fun_eps` is the relative precision of the values of the function. The default is that
+of double precision. For a noisy function, it gives a huge Jacobian, and thus Newton steps so short
+that the verification at `lam = 1` can accept a wrong solution.
+
+- **The user gives `fun_eps`.** The user provides the function, and is responsible for knowing its noise.
+  The solver neither estimates it nor derives it from the tolerances, so the documentation must say
+  that `fun_eps` is critical for noisy functions. It is the `epsfcn` of MINPACK.
+- It is an error to give `fun_eps` with other kinds of Jacobian, where it would be ignored.
+- The step in `lam` is at most 0.25, so that one-sided differences stay in [0, 1] for any `fun_eps`.
 
 ### Automatic differentiation
 
