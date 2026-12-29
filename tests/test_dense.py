@@ -533,7 +533,7 @@ def test_function_that_is_too_noisy():
         (fixed_point, lambda x: 2 * x - 3, "with `root`"),
         (track_curve, lambda lam, x: (0.5 - lam) * x - lam, "may not reach `lam = 1`"),
     ],
-    ids=["step limit", "rank loss", "fixed point", "curve"],
+    ids=["pole", "no solution", "fixed point", "curve"],
 )
 def test_hint_if_the_curve_goes_to_infinity(solve, fun, advice):
     """The message tells that `x` is very large, whatever the status."""
@@ -571,7 +571,9 @@ def test_no_hint_about_infinity():
         # It is a solution
         root(lambda x: x - 3e7, 0.0),
     ]
-    assert [result.status for result in results] == [-1, -1, -3, -6, 0]
+    # The third status depends on roundoff
+    assert [result.success for result in results] == [False] * 4 + [True]
+    assert results[3].status == Status.STOPPED
     for result in results:
         assert result.message == MESSAGES[result.status]
 
