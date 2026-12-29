@@ -300,6 +300,17 @@ at `lam = 1 - 1e-16`, unless a rounding error led exactly to 1.
   over. An explicit `max_step` is absolute, and gives the steps of hompack if it is
   `max(1, 0.1*sqrt(n))`.
   The longer steps are not spent on `lam`: its change is limited as in hompack.
+- **Number of unknowns.** The formula for the length of the next step has two constants, the ideal
+  error and the smallest curvature, that assume a curve with a length of about one. If `m` unknowns
+  change together, the curve is `sqrt(m)` times longer, and less curved. hompack only takes this into
+  account in the maximum step, so its steps are too short for large problems: 60 instead of 13 for a
+  tridiagonal one with 100,000 unknowns. Here, the constants are scaled with
+  `max(1, 0.1/max(abs(yp)))`, where `yp` is the unit tangent. It is `0.1*sqrt(m)` if `m` unknowns
+  change equally.
+
+  `sqrt(n)` would be simpler, but too large if only a few of the unknowns change. With 10,000
+  unknowns, of which one follows a random curve with many turning points, 185 of 200 curves were
+  then solved correctly, instead of 197.
 - **Range of `lam`.** The map of `track_curve` is only evaluated for `lam` between -1 and 2. The
   iterations of the corrector can go much farther, to 4760 in an example. The step is then repeated
   with half the size, as if the corrector had failed.
