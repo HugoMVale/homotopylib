@@ -57,7 +57,7 @@ def test_same_path_as_hompack(problem):
     )
     assert result.success
     # Its 273 steps accumulate roundoff, which depends on the processor
-    arc_rtol = 1e-7 if name == "watson_10" else 1e-8
+    arc_rtol = 1e-7 if problem.name == "watson_10" else 1e-8
     assert_same_path(result, last, reference, arc_rtol=arc_rtol)
     assert_allclose(result.x, reference["x"], rtol=1e-9)
     assert result.lam == 1.0
