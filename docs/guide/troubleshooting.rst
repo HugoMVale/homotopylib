@@ -29,8 +29,8 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
        the scales.
    * - -4
      - The corrector did not converge
-     - Check the Jacobian, if it is your own, and set the scales. If ``lam`` is close to 1,
-       the function may be noisy (see below), or the equations may have infinitely many
+     - Check the Jacobian, if it is your own, and set the scales. If the function is noisy, set
+       ``epsf`` (see below). If ``lam`` is close to 1, the equations may have infinitely many
        solutions, for example because one is repeated.
    * - -5
      - NaN or Inf
@@ -58,25 +58,37 @@ Noisy functions
 ---------------
 
 A function has noise if small changes of ``x`` cause irregular changes of its value, for example
-because it solves a differential equation with a loose tolerance. Finite differences amplify the
-noise, and ``'2-point'`` is not reliable if it is larger than about 1e-8, relative to the size of
-``fun``. What helps, in this order:
+because it solves a differential equation with a loose tolerance, or rounds its result. Finite
+differences amplify the noise. The solver cannot know how accurate your function is, and assumes
+full double precision.
 
-1. reduce the noise;
-2. give the solver your own Jacobian, which can be approximate;
-3. set ``rtol`` and ``atol`` to about 100 times the noise;
-4. use ``jac='3-point'``, if the noise is not larger than about 1e-6.
+.. important::
+
+   If your function contains numerical noise, and the Jacobian is approximated by ``'2-point'``
+   (the default) or ``'3-point'``, it is critical to set ``epsf`` to about ``10**-n``, where ``n``
+   is the number of accurate digits in the values that it returns. Otherwise, the solve can fail,
+   or even report a wrong solution as a success.
+
+The digits are relative to the typical size of ``fun``, which is that of its terms, and not to its
+value near the solution, which is almost zero. A rough estimate is enough. The tolerances matter
+too, because the solution cannot be more accurate than the function: set ``rtol`` and ``atol`` to
+about ``100*epsf``.
+
+This function has terms of size 10 and errors of 1e-4, so about 5 digits are accurate:
 
 >>> import numpy as np
 >>> from homotopylib import root
 >>> rng = np.random.default_rng(0)
 >>> def noisy(x):
-...     return x**3 - 8 + 1e-6*rng.uniform(-1, 1, x.size)
->>> sol = root(noisy, [1.0, 3.0], jac=lambda x: np.diag(3*x**2), rtol=1e-4, atol=1e-4)
+...     return x**3 - 8 + 1e-4*rng.uniform(-1, 1, x.size)
+>>> sol = root(noisy, [1.0, 3.0], epsf=1e-5, rtol=1e-3, atol=1e-3)
 >>> sol.success
 True
->>> np.round(sol.x, 5)
+>>> np.round(sol.x, 3)
 array([2., 2.])
+
+If this is not enough, reduce the noise, or use ``jac='3-point'``, which is less sensitive to it.
+You can also give the solver your own Jacobian, which can be approximate, and needs no ``epsf``.
 
 Functions with a limited domain
 -------------------------------

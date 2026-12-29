@@ -8,3 +8,4 @@ First version.
 - Jacobians by finite differences, complex step, JAX, autograd, or a function of the user.
 - Dense and sparse Jacobians, with a direct or an iterative linear solver for the latter.
 - Scales for the unknowns and the equations.
+- Precision of the function, `epsf`, for finite differences of noisy functions.

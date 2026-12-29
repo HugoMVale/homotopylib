@@ -11,7 +11,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from problems import PROBLEMS, assert_same_evaluations, brown_f, brown_jac
 
 import homotopylib
-from homotopylib import root, track_curve
+from homotopylib import fixed_point, root, track_curve
 from homotopylib._numdiff import METHODS, Sparsity, approximate_jacobian
 from homotopylib._numerics import EPS
 
@@ -281,3 +281,108 @@ def test_pattern_with_long_diagonals():
     """The format allows elements to the right of the last column."""
     pattern = sp.dia_array((np.zeros((2, 7)), [0, 1]), shape=(5, 5))
     assert Sparsity(pattern, 5).indices.size == 5 + 4
+
+
+# Precision of the function
+
+
+@pytest.mark.parametrize(("method", "power"), [("2-point", 1 / 2), ("3-point", 1 / 3)])
+def test_steps_from_the_precision(method, power):
+    """The relative step is the expected power of the precision."""
+    points = []
+
+    def fun(x):
+        points.append(x[0])
+        return x.copy()
+
+    x = np.array([5.0])
+    approximate_jacobian(fun, x, x, method, epsf=1e-6)
+    assert_allclose(np.abs(np.array(points) - 5.0), 5.0 * 1e-6**power, rtol=1e-12)
+
+
+NOISE = 1e-4
+
+
+def noisy(fun, seed):
+    """Add noise to a function, whose terms have a size of about 10."""
+    rng = np.random.default_rng(seed)
+
+    def noisy_fun(*args):
+        value = fun(*args)
+        return value + NOISE * rng.uniform(-1, 1, value.shape)
+
+    return noisy_fun
+
+
+NOISY_PROBLEMS = {
+    # The solution is [2, 3]
+    "root": (root, lambda x: x**3 + x - [10, 30]),
+    "fixed_point": (fixed_point, lambda x: x - (x**3 + x - [10, 30])),
+    "curve": (track_curve, lambda lam, x: x**3 + x - lam * np.array([10, 30])),
+}
+
+
+@pytest.mark.parametrize("epsf", [1e-6, 1e-5, 1e-4])
+@pytest.mark.parametrize("sparsity", [None, np.eye(2)], ids=["dense", "sparse"])
+@pytest.mark.parametrize("method", ["2-point", "3-point"])
+@pytest.mark.parametrize("name", NOISY_PROBLEMS)
+def test_noisy_function(name, method, sparsity, epsf):
+    """Noisy functions are solved if their precision is given, even if roughly."""
+    solver, fun = NOISY_PROBLEMS[name]
+    for seed in range(10):
+        result = solver(
+            noisy(fun, seed),
+            [0, 0],
+            jac=method,
+            jac_sparsity=sparsity,
+            epsf=epsf,
+            rtol=1e-3,
+            atol=1e-3,
+        )
+        assert result.success
+        assert_allclose(result.x, [2, 3], atol=1e-3)
+
+
+@pytest.mark.parametrize("sparsity", [None, np.eye(5)], ids=["dense", "sparse"])
+@pytest.mark.parametrize("method", ["2-point", "3-point"])
+def test_default_precision(method, sparsity):
+    """By default, the function is as accurate as double precision allows."""
+
+    def fun(x):
+        return x**3 + x - np.arange(5)
+
+    default = root(fun, np.zeros(5), jac=method, jac_sparsity=sparsity)
+    for epsf in (EPS, 1e-16):
+        result = root(fun, np.zeros(5), jac=method, jac_sparsity=sparsity, epsf=epsf)
+        assert_array_equal(default.x, result.x)
+        assert default.nfev == result.nfev
+
+
+@pytest.mark.parametrize("method", ["2-point", "3-point"])
+@pytest.mark.parametrize("lam", [0.0, 0.2, 0.5, 0.8, 1.0])
+def test_long_steps_stay_in_the_interval(method, lam):
+    """The map is not evaluated outside the interval if its precision is low."""
+    lams = []
+
+    def fun(y):
+        lams.append(y[0])
+        return y[:1].copy()
+
+    y = np.array([lam])
+    jac = approximate_jacobian(fun, y, y, method, epsf=0.9, unit_interval=True)
+    assert_allclose(jac, 1.0)
+    assert 0 <= min(lams) <= max(lams) <= 1
+
+
+@pytest.mark.parametrize("epsf", [0.0, -1e-3, 1.0, np.inf, np.nan])
+def test_invalid_precision(epsf):
+    """The precision must be between 0 and 1."""
+    with pytest.raises(ValueError, match="`epsf` must be"):
+        root(brown_f, np.zeros(5), epsf=epsf)
+
+
+@pytest.mark.parametrize("jac", ["cs", "jax", "autograd", brown_jac])
+def test_precision_that_would_be_ignored(jac):
+    """The precision is only accepted with finite differences."""
+    with pytest.raises(ValueError, match="`epsf` requires"):
+        root(brown_f, np.zeros(5), jac=jac, epsf=1e-6)

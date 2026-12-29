@@ -15,6 +15,9 @@ METHODS: tuple[DifferenceMethod, ...] = ("2-point", "3-point", "cs")
 _COMPLEX_STEP = 1e-20
 """Step of the complex method, which has no roundoff error, so it can be very small."""
 
+_MAX_LAM_STEP = 0.25
+"""Largest step of `lam`, so that one-sided differences stay between 0 and 1."""
+
 type _Function = Callable[[NDArray[Any]], NDArray[Any]]
 
 
@@ -111,6 +114,7 @@ class _Differences:
         x: F64Array,
         f0: F64Array,
         method: DifferenceMethod,
+        epsf: float,
         unit_interval: bool,
     ) -> None:
         self._fun = fun
@@ -122,8 +126,11 @@ class _Differences:
             self.h = np.full(x.size, _COMPLEX_STEP)
             return
 
-        size = EPS ** (1 / 2 if method == "2-point" else 1 / 3)
+        # Balances the error of `fun`, divided by the step, with that of the formula
+        size = epsf ** (1 / 2 if method == "2-point" else 1 / 3)
         h = size * np.maximum(np.abs(x), 1.0)
+        if unit_interval:
+            h[0] = min(h[0], _MAX_LAM_STEP)
         # Make `x + h` exact
         self.h = (x + h) - x
         if unit_interval:
@@ -163,6 +170,7 @@ def approximate_jacobian(
     f0: F64Array,
     method: DifferenceMethod,
     *,
+    epsf: float = EPS,
     unit_interval: bool = False,
 ) -> F64Array:
     """Approximate the Jacobian of a function, one column at a time.
@@ -180,6 +188,9 @@ def approximate_jacobian(
         `"2-point"` for forward differences, with one evaluation of `fun` per element of
         `x`; `"3-point"` for central differences, with two; or `"cs"` for a complex step,
         with one.
+    epsf : float
+        Relative precision of the values of `fun`, which determines the steps. It has no
+        effect on the complex step.
     unit_interval : bool
         Whether the first element of `x` is a homotopy parameter, so that the function may
         not be defined if it leaves the interval from 0 to 1. One-sided differences are
@@ -190,7 +201,7 @@ def approximate_jacobian(
     F64Array
         Jacobian, of shape `(f0.size, x.size)`, stored by columns.
     """
-    differences = _Differences(fun, x, f0, method, unit_interval)
+    differences = _Differences(fun, x, f0, method, epsf, unit_interval)
     jac = np.empty((f0.size, x.size), order="F")
     for k in range(x.size):
         difference = differences(k)
@@ -206,6 +217,7 @@ def approximate_sparse_jacobian(
     method: DifferenceMethod,
     sparsity: Sparsity,
     *,
+    epsf: float = EPS,
     unit_interval: bool = False,
 ) -> tuple[F64Array | None, sp.csc_array]:
     """Approximate a sparse Jacobian, one group of columns at a time.
@@ -222,6 +234,8 @@ def approximate_sparse_jacobian(
         See `approximate_jacobian`.
     sparsity : Sparsity
         Sparsity pattern, without the column of the homotopy parameter.
+    epsf : float
+        See `approximate_jacobian`.
     unit_interval : bool
         Whether `x` has a homotopy parameter as an additional first element; see
         `approximate_jacobian`.
@@ -233,7 +247,7 @@ def approximate_sparse_jacobian(
     jac : csc_array
         Derivatives with respect to the other variables.
     """
-    differences = _Differences(fun, x, f0, method, unit_interval)
+    differences = _Differences(fun, x, f0, method, epsf, unit_interval)
     first = int(unit_interval)
     column = None
     if unit_interval:
