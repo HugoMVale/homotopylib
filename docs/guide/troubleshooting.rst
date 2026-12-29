@@ -15,8 +15,7 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
    * - -1
      - ``maxiter`` was reached
      - Look at ``lam`` and ``x`` with a callback. If they progress, set the scales (see
-       :doc:`scaling`), or increase ``maxiter``. If ``x`` grows without limit, the curve does not
-       lead to a solution: change the sign of ``fun``, or the starting point.
+       :doc:`scaling`), or increase ``maxiter``. If ``x`` grows without limit, see below.
    * - -2
      - ``lam`` became negative
      - The solver may have jumped to another curve: set the scales, or
@@ -24,12 +23,14 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
        the sign of ``fun``, or the starting point.
    * - -3
      - The Jacobian lost rank
-     - Change the starting point slightly. Check that every equation depends on some unknown,
-       and every unknown is in some equation. If ``lam`` is zero, ``fun`` is too large there: set
-       the scales.
+     - If ``x`` is very large, see below. Check that every equation depends on some unknown, and
+       every unknown is in some equation. If ``lam`` is zero, ``fun`` is too large there: set the
+       scales. If the starting point is special, for example because of symmetry, change it
+       slightly.
    * - -4
      - The corrector did not converge
-     - Check the Jacobian, if it is your own, and set the scales. If the function is noisy, set
+     - If ``x`` is very large, see below. Check the Jacobian, if it is your own, and set the
+       scales. If the function is noisy, set
        ``fun_eps`` (see below). If ``lam`` is close to 1, the equations may have infinitely many
        solutions, for example because one is repeated.
    * - -5
@@ -43,6 +44,32 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
      - A sparse linear system could not be solved
      - With the iterative solver, see :doc:`sparse`, or use the direct one.
 
+Curves that go to infinity
+--------------------------
+
+If ``x`` becomes very large, the curve probably goes to infinity, and does not lead to a solution.
+The solve can then end with almost any status, and the message says that ``x`` is very large.
+
+>>> import numpy as np
+>>> from homotopylib import root
+>>> def fun(x):
+...     return 3 - x
+>>> sol = root(fun, 0.0)
+>>> sol.success, "very large" in sol.message
+(False, True)
+
+First, change the sign of ``fun``, and of ``jac`` if you give it. This gives another curve. For
+`~homotopylib.fixed_point`, solve ``fun(x) - x = 0`` with `~homotopylib.root` instead:
+
+>>> root(lambda x: -fun(x), 0.0).x
+array([3.])
+
+If this does not help, change the starting point. Also check that the equations do not contradict
+each other. If ``lam`` returns to almost zero, the curve can go to infinity too, even if ``x`` is
+not so large yet.
+
+If you expect such large values, set ``x_scale``; see :doc:`scaling`.
+
 Is the solution accurate?
 -------------------------
 
@@ -55,10 +82,11 @@ A warning tells if the tolerances were too small and had to be increased; ``rtol
 in the result are those achieved. Another one tells if ``fun`` returns numbers in single
 precision.
 
-Solutions where the Jacobian is singular, such as the multiple root of ``(x - 2)**3``, are found less
-accurately, and the tolerances usually have to be increased. The error is then only an estimate. With
-finite differences, it is about as large as their relative step, 1.5e-8 for ``'2-point'`` and 6e-6
-for ``'3-point'``. Use ``jac='cs'`` or your own Jacobian if you need more digits.
+Solutions where the Jacobian is singular, such as the multiple root of ``(x - 2)**3``, are found
+less accurately, and the tolerances usually have to be increased. The error is then only an
+estimate. With finite differences, it is about as large as their relative step, 1.5e-8 for
+``'2-point'`` and 6e-6 for ``'3-point'``. Use ``jac='cs'`` or your own Jacobian if you need more
+digits.
 
 Noisy functions
 ---------------
