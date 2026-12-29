@@ -56,7 +56,9 @@ def test_same_path_as_hompack(problem):
         solver(problem), problem.fun, problem.x0, jac=problem.jac, **problem.tolerances
     )
     assert result.success
-    assert_same_path(result, last, reference)
+    # Its 273 steps accumulate roundoff, which depends on the processor
+    arc_rtol = 1e-7 if problem.name == "watson_10" else 1e-8
+    assert_same_path(result, last, reference, arc_rtol=arc_rtol)
     assert_allclose(result.x, reference["x"], rtol=1e-9)
     assert result.lam == 1.0
 
@@ -354,6 +356,60 @@ def test_distance_to_the_last_solution(solution, any_solution):
         assert_allclose(tracker.y, [1.0, solution])
     else:
         assert status is Status.CORRECTOR_FAILED
+
+
+class FinalSteps(ScriptedCorrector):
+    """Corrector whose Newton steps at `lam = 1` have given lengths."""
+
+    def __init__(self, sizes):
+        self._sizes = sizes
+        self.used = 0
+
+    def correct_at_end(self, z):
+        """Move by the next length, or by the first one if the search starts again."""
+        if z[1] == 0:
+            self.used = 0
+        self.used += 1
+        return np.array([0.0, self._sizes[self.used - 1]])
+
+
+@pytest.mark.parametrize(
+    ("rate", "used", "error"),
+    [
+        # The tolerance is reached with an error of `size * rate / (1 - rate)`
+        (0.5, 15, None),
+        (0.8, 49, None),
+        # The convergence is so slow that the second step is the last one
+        (0.96, 2, 1e-6 * 0.96 * 0.96 / 0.04),
+    ],
+)
+def test_error_from_the_rate_of_convergence(rate, used, error):
+    """The error includes the steps that would follow the last one."""
+    settings = dataclasses.replace(SCRIPTED_SETTINGS, track_atol=1e-4)
+    corrector = FinalSteps(1e-6 * rate ** np.arange(60))
+    tracker = Tracker(corrector, np.zeros(1), settings)
+    assert tracker.run() is Status.SUCCESS
+    assert corrector.used == used
+    # The solution is almost zero, so only `atol` matters
+    assert_allclose(tracker.atol, 1e-10 if error is None else error, rtol=1e-4)
+
+
+def test_error_after_an_irregular_step():
+    """The rate is that of consecutive steps, and the longest last step is the error."""
+    settings = dataclasses.replace(SCRIPTED_SETTINGS, track_atol=1e-4)
+    corrector = FinalSteps([1e-6, 1.9e-6, 0.97e-6, 1.5e-6])
+    tracker = Tracker(corrector, np.zeros(1), settings)
+    assert tracker.run() is Status.SUCCESS
+    assert_allclose(tracker.atol, 1.5e-6, rtol=1e-4)
+
+
+def test_convergence_that_is_slow_for_a_while():
+    """The search does not stop early if the solution is not accurate enough yet."""
+    corrector = FinalSteps([1e-3, 0.97e-3, 1e-5, 1e-11])
+    settings = dataclasses.replace(SCRIPTED_SETTINGS, track_atol=1e-4)
+    tracker = Tracker(corrector, np.zeros(1), settings)
+    assert tracker.run() is Status.SUCCESS
+    assert (corrector.used, tracker.atol) == (4, 1e-10)
 
 
 class LastPoint(ScriptedCorrector):
