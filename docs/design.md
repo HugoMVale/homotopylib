@@ -263,6 +263,15 @@ last step ends at `lam = 1`, which is a departure from hompack:
 
 If the corrector takes a point with `lam < 1` beyond 1, the search starts from there.
 
+- The error is not the last Newton step, but the sum of those that would follow if they decrease at the
+  same rate: `step * max(1, rate/(1 - rate))`. At a normal solution, the convergence is quadratic, and
+  this is the last step. At a root of multiplicity `m`, the rate is `1 - 1/m`, and the error is `m - 1`
+  times the last step. With finite differences, the steps become too short when the root is closer than
+  the difference step, and the error can still be underestimated: at triple roots, typically 3 times,
+  instead of 12 (`'2-point'`) and 44 (`'3-point'`) with the last step, but up to 33 with `'2-point'`.
+- The search stops if the rate is above 0.95 and the solution is as accurate as the curve, because more
+  steps would hardly change it. If it is less accurate, the search goes on, because the convergence can
+  be slow only for a while, for example close to another solution.
 - If the steps stop decreasing, the function is noisy or the Jacobian is singular. The solution is
   accepted, with increased tolerances and a warning, if it is as accurate as the curve.
 - If the solution is not found, the step is repeated with half the size. The last point is thus

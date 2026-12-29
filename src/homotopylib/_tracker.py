@@ -26,6 +26,9 @@ _MAX_DISTANCE = 10.0
 _MAX_FINAL_CORRECTIONS = 50
 """Newton steps at `lam = 1`. One or two are enough, unless the Jacobian is singular."""
 
+_MAX_FINAL_RATE = 0.95
+"""Ratio of Newton steps at `lam = 1` above which an acceptable solution is final."""
+
 
 class Corrector(Protocol):
     """What the tracker needs from a method. Failures are raised as `SolveFailure`."""
@@ -330,16 +333,22 @@ class Tracker:
         solution, if the curve is steep there. The solution must not be farther from
         `point` than `length`, the length of the last step, unless any solution will do.
 
-        If the steps stop decreasing, roundoff or noise limits the accuracy. The solution
-        is accepted if it is at least as accurate as the points of the curve, and the
-        tolerances are increased accordingly.
+        The error is the sum of the steps that would follow, if they decrease at the same
+        rate as the last one. It is longer than the last step if the convergence is slow,
+        as at a multiple root, where the Jacobian is singular.
+
+        If the steps stop decreasing, or nearly, roundoff, noise or a singular Jacobian
+        limits the accuracy. The solution is accepted if it is at least as accurate as the
+        points of the curve, and the tolerances are increased accordingly.
         """
         max_distance = math.inf if self._settings.any_solution else length
         z = point.copy()
         z[0] = 1.0
         best, best_size = z, math.inf
-        # Longest step since the best point. The shortest one can be short by chance
+        # Error of the best point, or the longest step since then if it is longer. The
+        # shortest step can be short by chance
         error = math.inf
+        previous_size = math.inf
         increases = 0
         for _ in range(_MAX_FINAL_CORRECTIONS):
             step = self._corrector.correct_at_end(z)
@@ -348,15 +357,23 @@ class Tracker:
             if norm(z - point) > max_distance:
                 break
             size = norm(step[1:])
-            if size <= self.rtol * norm(z[1:]) + self.atol:
-                return z
             if size < best_size:
-                best, best_size, error = z, size, size
+                rate = size / previous_size
+                best, best_size = z, size
+                error = size * max(1.0, rate / (1 - rate))
+                if error <= self.rtol * norm(z[1:]) + self.atol:
+                    return z
+                # If the error is still large, the convergence may become faster, for
+                # example after passing close to another solution
+                curve_error = self._track_rtol * norm(z[1:]) + self._track_atol
+                if rate > _MAX_FINAL_RATE and error <= curve_error:
+                    break
             else:
                 error = max(error, size)
                 increases += 1
                 if increases == 2:
                     break
+            previous_size = size
 
         x_size = norm(best[1:])
         if error > self._track_rtol * x_size + self._track_atol:

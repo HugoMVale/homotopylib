@@ -46,13 +46,19 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
 Is the solution accurate?
 -------------------------
 
-If ``success`` is true, the last corrections at ``lam = 1`` were shorter than the tolerances.
+If ``success`` is true, the corrections at ``lam = 1`` became so short that the estimated error is
+within the tolerances.
 ``fun`` in the result is the value of the function at the solution, which should be small
 compared to the terms of the equations.
 
 A warning tells if the tolerances were too small and had to be increased; ``rtol`` and ``atol``
 in the result are those achieved. Another one tells if ``fun`` returns numbers in single
 precision.
+
+Solutions where the Jacobian is singular, such as the multiple root of ``(x - 2)**3``, are found less
+accurately, and the tolerances usually have to be increased. The error is then only an estimate. With
+finite differences, it is about as large as their relative step, 1.5e-8 for ``'2-point'`` and 6e-6
+for ``'3-point'``. Use ``jac='cs'`` or your own Jacobian if you need more digits.
 
 Noisy functions
 ---------------

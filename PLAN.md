@@ -33,6 +33,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 | A1 Noisy functions | R6 | done |
 | A2 Last step | A1 | done |
 | A3 Steps of large problems | A2 | done |
+| A4 Error at multiple roots | A3 | done |
 
 ## M0 Design and plan
 
@@ -219,6 +220,14 @@ of hompack.
 **Done when** the number of steps of a system of equal equations does not depend on their number, and the
 steps are still those of hompack on the reference problems.
 
+### A4 Error at multiple roots
+
+- [x] The error of the solution is estimated from the rate of convergence of the Newton steps
+- [x] Tests of double, triple and fifth-order roots
+- [x] Documentation: what accuracy to expect if the Jacobian is singular at the solution
+
+**Done when** the reported tolerances are realistic at multiple roots, and nothing changes at the others.
+
 ## Decision log
 
 | Date | Decision | Reason |
@@ -261,3 +270,4 @@ steps are still those of hompack on the reference problems.
 | 2026-12-29 | `fun_eps` is given by the user, with double precision as the default. The noise is not estimated | Hugo: the user provides the function, and is responsible for knowing its noise |
 | 2026-12-29 | The last step ends at `lam = 1`, unlike in hompack | More curves are solved, with fewer wrong branches and evaluations, and the map can be undefined beyond 1. Hugo: parity is not needed where there is a solid reason for a better approach |
 | 2026-12-29 | The scale of the steps depends on the number of unknowns that change, found from the tangent, and not on `sqrt(n)` | With `sqrt(n)`, the steps are too long if only a few unknowns change, and more turning points are missed |
+| 2026-12-29 | The error of the solution is estimated from the rate of convergence, and not only from the last Newton step | At a multiple root, the last step is much shorter than the error |

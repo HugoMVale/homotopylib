@@ -381,3 +381,25 @@ def test_last_point_of_the_callback(solve):
     assert (steps[-1].lam, steps[-1].x) == (1.0, result.x)
     assert steps[-1].arc_length == result.arc_length
     assert all(step.lam < 1 for step in steps[:-1])
+
+
+# The error can be underestimated by these factors, because finite differences do not see
+# details that are smaller than their step
+UNDERESTIMATED = {"2-point": 40.0, "3-point": 5.0, "cs": 1.5}
+
+
+@pytest.mark.filterwarnings("ignore:The requested tolerances")
+@pytest.mark.parametrize("sparsity", [None, np.eye(1)], ids=["dense", "sparse"])
+@pytest.mark.parametrize("method", METHODS)
+@pytest.mark.parametrize("order", [3, 5])
+@pytest.mark.parametrize("solution", [0.0, 2.0])
+def test_error_at_a_multiple_root(solution, order, method, sparsity):
+    """The tolerances in the result are realistic if the Jacobian is singular."""
+    for x0 in (-1.3, -0.4, 0.6, 1.7, 3.1):
+        result = root(
+            lambda x: (x - solution) ** order, x0, jac=method, jac_sparsity=sparsity
+        )
+        assert result.success
+        error = abs(result.x[0] - solution)
+        claimed = result.rtol * abs(result.x[0]) + result.atol
+        assert error <= UNDERESTIMATED[method] * claimed
