@@ -22,6 +22,7 @@ from homotopylib import fixed_point, root, track_curve
 from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind, Linearization
 from homotopylib._numdiff import METHODS, Sparsity
+from homotopylib._numerics import EPS
 from homotopylib._result import SolveFailure, Status
 from homotopylib._sparse import (
     AugmentedPattern,
@@ -435,6 +436,47 @@ def test_growth_of_the_factors(n, full_pivoting):
     solution = system.solve(matrix @ x)
     assert system._full_pivoting == full_pivoting
     assert_allclose(solution, x, rtol=1e-10)
+
+
+@pytest.mark.parametrize("size", [1e-6, 1.0, 1e6])
+@pytest.mark.parametrize("terms", [2, 30])
+@pytest.mark.parametrize("position", ["first", "last"])
+def test_error_of_an_equation_with_negligible_terms(position, terms, size):
+    """The error is then relative to the size of the solution, and not to the terms.
+
+    It does not depend on the scale of the equation, which is different for the last one,
+    nor on its number of terms.
+    """
+    n = 60
+    zeros = np.arange(terms) if position == "first" else np.arange(n - terms, n)
+    equation = 0 if position == "first" else n - 1
+    dense = np.eye(n)
+    dense[equation, zeros] = 1.0
+    system = LinearSystem(sp.csc_array(dense))
+
+    # These unknowns should be zero, but have small errors
+    x = np.full(n, size)
+    x[zeros] = 1e-3 * n * EPS * size
+    b = x.copy()
+    b[equation] = 0.0
+    assert_allclose(system._residual(b / system._row_size, x)[1], 1e-3)
+
+
+def test_solutions_that_are_zero_in_part():
+    """Accurate solutions are accepted, even if some equations only have roundoff."""
+    n, zeros = 60, 30
+    for seed in range(300):
+        rng = np.random.default_rng(seed)
+        matrix = np.diag(rng.uniform(1, 3, n))
+        matrix += rng.normal(size=(n, n)) * (rng.random((n, n)) < 0.1)
+        # The first equations only have unknowns that are zero
+        matrix[:zeros, zeros:] = 0
+        matrix[0, :zeros] = rng.normal(size=zeros)
+        x = np.append(np.zeros(zeros), rng.normal(size=n - zeros))
+        order = rng.permutation(n)
+        matrix, x = matrix[np.ix_(order, order)], x[order]
+        solution = LinearSystem(sp.csc_array(matrix)).solve(matrix @ x)
+        assert_allclose(solution, x, atol=1e-9)
 
 
 def test_inaccurate_solution_is_rejected(monkeypatch):

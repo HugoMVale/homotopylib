@@ -37,6 +37,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 | A5 Curves that go to infinity | A4 | done |
 | A6 Slow iterative solver | A5 | done |
 | A7 Wrong starting point of a curve | A6 | done |
+| A8 Gaps in the tests | A7 | done |
 
 ## M0 Design and plan
 
@@ -252,6 +253,12 @@ dimensions are as fast as before.
 - [x] The message says to check `x0` if the corrector fails at the first step
 
 **Done when** a user with a wrong `x0` is told to check it.
+
+### A8 Gaps in the tests
+
+- [x] Tests of the backward error of equations whose terms are negligible
+
+**Done when** the tests notice if this case is not treated, or treated wrongly.
 
 ## Decision log
 
