@@ -214,6 +214,12 @@ If this limit is exceeded too, the factorization is not accurate enough for the 
 `fill_factor` is doubled and `drop_tol` is divided by 10. This happens up to three times, and then
 the solve ends with status -7. hompack has a fixed preconditioner, and no limit of the total work.
 
+The factorization is also improved if a system converges, but needs more than 100 iterations.
+Otherwise, a solve could need hundreds of iterations for every system. A network of 3,600 unknowns,
+with conductances over 10 decades, took 32 s instead of 0.7 s. A lower threshold would be reached by
+large problems in three dimensions, whose factors are expensive: with 30, Bratu 3D with 125,000 unknowns
+takes 45 s instead of 9.5 s.
+
 **Speed**, complete solves in seconds, 2 cores:
 
 | Problem | n | Direct | Iterative | hompack, iterative |

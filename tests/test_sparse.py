@@ -757,6 +757,55 @@ def test_limit_of_iterations(monkeypatch):
     assert limits[-1] == 350
 
 
+def test_slow_convergence_improves_the_preconditioner(monkeypatch):
+    """The factorization is more accurate after many iterations, a few times."""
+    used = []
+    iterations = [100, 101, 150, 20, 999, 999, 20]
+
+    def factorize(self, matrix):
+        self._ilu = (self._drop_tol, self._fill_factor)
+
+    def iterate(self, matrix, b, guess, limit):
+        used.append(self._ilu)
+        return b, iterations[len(used) - 1]
+
+    monkeypatch.setattr(IterativeSolver, "_factorize", factorize)
+    monkeypatch.setattr(IterativeSolver, "_iterate", iterate)
+    solver = IterativeSolver(drop_tol=0.1, fill_factor=3)
+    matrix, x = random_system(20)
+    for _ in iterations:
+        solver.solve(matrix, x, x)
+    # 100 iterations are not too many, and there are only three improvements
+    changes = np.array([0, 0, 1, 2, 2, 3, 3])
+    assert_allclose(used, np.stack([0.1 / 10.0**changes, 3 * 2.0**changes], axis=1))
+
+
+def test_problem_with_slow_convergence(monkeypatch):
+    """A preconditioner that is too simple is not kept until the end of the solve."""
+    iterations = []
+    iterate = IterativeSolver._iterate
+
+    def record(self, *args):
+        solution, count = iterate(self, *args)
+        iterations.append(count)
+        return solution, count
+
+    monkeypatch.setattr(IterativeSolver, "_iterate", record)
+    matrix = laplacian(60, 2)
+    n = matrix.shape[0]
+    result = root(
+        lambda x: matrix @ x - 0.01,
+        np.zeros(n),
+        jac=lambda x: matrix,
+        linear_solver="iterative",
+        linear_solver_options={"drop_tol": 1.0, "fill_factor": 1.0},
+    )
+    assert result.success
+    # Each slow system improves the next ones. Without this, most of them are slow
+    slow = sum(count > IterativeSolver.MIN_LIMIT for count in iterations)
+    assert 1 <= slow <= IterativeSolver.MAX_CHANGES
+
+
 def test_limit_with_large_restart(monkeypatch):
     """The iterations between restarts do not exceed the limit."""
     restarts = []

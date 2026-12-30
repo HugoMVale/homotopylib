@@ -345,9 +345,10 @@ class IterativeSolver:
     increases after each failure, so that it adapts to problems that always need many
     iterations.
 
-    If this does not help, the factorization is not accurate enough for the problem. It is
-    then replaced by a more accurate one, with smaller elements and twice the size. After
-    a few such changes, the solve fails.
+    If this does not help, or if the method converges but needs many iterations, the
+    factorization is not accurate enough for the problem. It is then replaced by a more
+    accurate one, with smaller elements and twice the size. After a few such changes, slow
+    convergence is accepted, but a failure ends the solve.
 
     Parameters
     ----------
@@ -369,6 +370,11 @@ class IterativeSolver:
     STEP_TOL = 1e-6
 
     MIN_LIMIT = 100
+    """Smallest limit, and iterations above which the factorization is improved.
+
+    Large problems in three dimensions need tens of iterations. A more accurate
+    factorization would take more time than it saves there.
+    """
     MAX_LIMIT = 1000
 
     MAX_CHANGES = 3
@@ -419,11 +425,8 @@ class IterativeSolver:
             if limit < self.MAX_LIMIT:
                 self._limit = min(2 * limit, self.MAX_LIMIT)
             elif self._changes < self.MAX_CHANGES:
-                self._changes += 1
-                self._drop_tol /= 10
-                self._fill_factor *= 2
+                self._improve()
                 self._limit = self.MIN_LIMIT
-                self.forget()
             else:
                 avoidable = False
             raise SolveFailure(Status.LINEAR_FAILED, avoidable)
@@ -438,7 +441,16 @@ class IterativeSolver:
             # A new point of the curve
             needed = max(iterations, self._last_step)
             self._limit = min(max(self.MIN_LIMIT, 5 * needed), self.MAX_LIMIT)
+        if iterations > self.MIN_LIMIT and self._changes < self.MAX_CHANGES:
+            self._improve()
         return solution
+
+    def _improve(self) -> None:
+        """Make the next factorizations more accurate."""
+        self._changes += 1
+        self._drop_tol /= 10
+        self._fill_factor *= 2
+        self.forget()
 
     def _factorize(self, matrix: sp.csc_array) -> None:
         self._reference = None
