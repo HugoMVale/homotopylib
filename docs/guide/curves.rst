@@ -8,7 +8,8 @@ of your choice. There are two reasons to use it:
 - a homotopy that is made for the problem is easier to follow than the general one of
   `~homotopylib.root`.
 
-The solution at :math:`\lambda = 0` must be known.
+The solution at :math:`\lambda = 0` must be known. It is not checked: with a wrong one, the solve
+usually fails at the first step, or it can follow another curve.
 
 Example: ignition of a reaction
 -------------------------------
