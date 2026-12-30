@@ -60,7 +60,7 @@ True
 Tuning the iterative solver
 ---------------------------
 
-If the iterative solver repeatedly fails to converge, it computes a more accurate
+If the iterative solver converges slowly, or repeatedly fails, it computes a more accurate
 preconditioner by itself, up to three times. If it is still slow, or ends with status -7, start
 with a better one, by allowing more nonzeros in its factors:
 

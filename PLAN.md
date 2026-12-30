@@ -35,6 +35,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 | A3 Steps of large problems | A2 | done |
 | A4 Error at multiple roots | A3 | done |
 | A5 Curves that go to infinity | A4 | done |
+| A6 Slow iterative solver | A5 | done |
 
 ## M0 Design and plan
 
@@ -236,6 +237,14 @@ steps are still those of hompack on the reference problems.
 
 **Done when** a user whose curve goes to infinity is told so, whatever the status.
 
+### A6 Slow iterative solver
+
+- [x] The preconditioner is improved if GMRES needs many iterations, and not only if it fails
+- [x] Tests of the improvement, its limit, and its effect
+
+**Done when** no problem of the audit needs hundreds of iterations for every system, and those in three
+dimensions are as fast as before.
+
 ## Decision log
 
 | Date | Decision | Reason |
@@ -280,3 +289,4 @@ steps are still those of hompack on the reference problems.
 | 2026-12-29 | The scale of the steps depends on the number of unknowns that change, found from the tangent, and not on `sqrt(n)` | With `sqrt(n)`, the steps are too long if only a few unknowns change, and more turning points are missed |
 | 2026-12-29 | The error of the solution is estimated from the rate of convergence, and not only from the last Newton step | At a multiple root, the last step is much shorter than the error |
 | 2026-12-29 | Curves that go to infinity get a hint in the message, and not a status of their own or an early stop | The hint is only very likely, and the original failure is useful. An early stop saves only 11% of the evaluations, and loses large solutions in units that are not scaled |
+| 2026-12-29 | The preconditioner is improved after more than 100 GMRES iterations | Some solves needed hundreds of iterations for every system. A threshold of 30 makes large problems in three dimensions slower |
