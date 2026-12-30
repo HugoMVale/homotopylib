@@ -15,7 +15,7 @@ from problems import PROBLEMS, assert_same_path, brown_f, brown_jac, solve_and_r
 from scipy.optimize import OptimizeResult, OptimizeWarning
 
 import homotopylib
-from homotopylib import fixed_point, root, track_curve
+from homotopylib import _solve, fixed_point, root, track_curve
 from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind
 from homotopylib._numerics import is_finite
@@ -548,6 +548,41 @@ def test_advice_if_the_curve_goes_to_infinity():
     """The advice of the hint gives the solution."""
     assert_allclose(root(lambda x: x - 3, 0.0).x, 3.0)
     assert_allclose(root(lambda x: (2 * x - 3) - x, 0.0).x, 3.0)
+
+
+@pytest.mark.parametrize("sparsity", [None, np.eye(1)], ids=["dense", "sparse"])
+def test_wrong_start_of_a_curve(sparsity):
+    """A small error of `x0` does not matter, and a large one is suggested."""
+
+    def solve(error):
+        return track_curve(lambda lam, x: x - lam - error, 0.0, jac_sparsity=sparsity)
+
+    result = solve(1e-3)
+    assert result.success
+    assert_allclose(result.x, 1.001)
+    result = solve(1.0)
+    assert (result.status, result.nit) == (Status.CORRECTOR_FAILED, 0)
+    assert result.message.startswith(MESSAGES[Status.CORRECTOR_FAILED])
+    assert "check that `x0` is a solution" in result.message
+
+
+@pytest.mark.parametrize(
+    ("status", "kind", "nit"),
+    [
+        # The start was good enough for a step
+        (Status.CORRECTOR_FAILED, Kind.CURVE, 1),
+        # Every `x0` is a solution at `lam = 0`
+        (Status.CORRECTOR_FAILED, Kind.ROOT, 0),
+        (Status.CORRECTOR_FAILED, Kind.FIXED_POINT, 0),
+        # The message already explains the cause
+        (Status.NONFINITE, Kind.CURVE, 0),
+        (Status.RANK_LOSS, Kind.CURVE, 0),
+    ],
+)
+def test_no_hint_about_the_start(status, kind, nit):
+    """There is no hint if `x0` is probably not the cause."""
+    x = np.zeros(1)
+    assert _solve._describe(status, kind, x, x, nit) == MESSAGES[status]
 
 
 def test_no_hint_about_infinity():

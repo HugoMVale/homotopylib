@@ -151,11 +151,16 @@ def _result(**fields: Any) -> OptimizeResult:
     return result
 
 
-def _describe(status: Status, kind: Kind, x0: F64Array, x: F64Array) -> str:
-    """Return the message of a status, with a hint if `x` has grown very much."""
+def _describe(status: Status, kind: Kind, x0: F64Array, x: F64Array, nit: int) -> str:
+    """Return the message of a status, with a hint if the cause is probably known."""
     message = MESSAGES[status]
     if status in (Status.SUCCESS, Status.STOPPED):
         return message
+    if status == Status.CORRECTOR_FAILED and kind is Kind.CURVE and nit == 0:
+        return (
+            f"{message} The first step failed: check that `x0` is a solution at "
+            "`lam = 0`."
+        )
     if np.abs(x).max() <= _LARGE_GROWTH * max(1.0, np.abs(x0).max()):
         return message
     return (
@@ -273,7 +278,7 @@ def _solve(
         **progress(tracker),
         success=status is Status.SUCCESS,
         status=int(status),
-        message=_describe(status, kind, x, tracker.y[1:]),
+        message=_describe(status, kind, x, tracker.y[1:], tracker.nit),
         fun=value,
         rtol=tracker.rtol,
         atol=tracker.atol,
@@ -798,8 +803,11 @@ def track_curve(
     -----
     The map must be twice continuously differentiable, and its Jacobian with respect to
     ``(lam, x)`` must have full rank along the curve. At ``lam = 0``, the Jacobian with
-    respect to ``x`` must be nonsingular. `x0` is not checked: if it is not a solution,
-    the first step goes to a nearby curve.
+    respect to ``x`` must be nonsingular.
+
+    `x0` must be a solution at ``lam = 0``, which is not checked. A small error is
+    corrected by the first step. Otherwise, the solve usually fails, or it can follow
+    another curve.
 
     The last step ends exactly at ``lam = 1``, so `rho` can be undefined beyond it.
     However, the iterations of the corrector can leave the interval from 0 to 1, up to -1

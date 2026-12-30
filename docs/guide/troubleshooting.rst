@@ -30,9 +30,9 @@ and a negative ``status``. The point can be useful: it shows how far the solver 
    * - -4
      - The corrector did not converge
      - If ``x`` is very large, see below. Check the Jacobian, if it is your own, and set the
-       scales. If the function is noisy, set
-       ``fun_eps`` (see below). If ``lam`` is close to 1, the equations may have infinitely many
-       solutions, for example because one is repeated.
+       scales. For `~homotopylib.track_curve`, check that ``x0`` is a solution at ``lam = 0``. If
+       the function is noisy, set ``fun_eps`` (see below). If ``lam`` is close to 1, the equations
+       may have infinitely many solutions, for example because one is repeated.
    * - -5
      - NaN or Inf
      - The curve leaves the region where ``fun`` is defined. Change the unknowns, for example
