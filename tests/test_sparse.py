@@ -18,7 +18,7 @@ from problems import (
 from scipy.sparse.linalg import gmres, spilu, splu
 
 import homotopylib
-from homotopylib import fixed_point, root, track_curve
+from homotopylib import root, track_curve
 from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind, Linearization
 from homotopylib._numdiff import METHODS, Sparsity
@@ -84,18 +84,10 @@ def test_same_path_as_hompack(problem, mode):
     assert_allclose(np.max(result.x), reference["x_max"], rtol=1e-8)
 
 
-@pytest.mark.parametrize("solver", [root, fixed_point])
-def test_same_solution_as_dense(solver):
+def test_same_solution_as_dense():
     """The dense and sparse solvers find the same solution."""
-
-    def f(x):
-        return fun(x) if solver is root else x - 0.1 * fun(x)
-
-    def dense_jac(x):
-        return jac(x).toarray() if solver is root else np.eye(N) - 0.1 * jac(x).toarray()
-
-    dense = solver(f, np.zeros(N), jac=dense_jac)
-    sparse = solver(f, np.zeros(N), jac=lambda x: sp.coo_array(dense_jac(x)))
+    dense = root(fun, np.zeros(N), jac=lambda x: jac(x).toarray())
+    sparse = root(fun, np.zeros(N), jac=lambda x: sp.coo_array(jac(x)))
     assert dense.success and sparse.success
     assert_allclose(sparse.x, dense.x, rtol=1e-9)
     assert sparse.njev > dense.njev
@@ -255,15 +247,15 @@ def test_evaluation_counts():
 
 
 def test_empty_pattern():
-    """The Jacobian of the function can be zero."""
-    target = np.array([1.0, 2.0])
+    """A Jacobian without elements is accepted, and is singular at `lam = 1`."""
     choices: list[dict[str, Any]] = [
         {"jac": lambda x: sp.csr_array((2, 2))},
         {"jac_sparsity": sp.csr_array((2, 2))},
     ]
     for kwargs in choices:
-        result = fixed_point(lambda x: target.copy(), np.zeros(2), **kwargs)
-        assert_allclose(result.x, target)
+        result = root(lambda x: np.array([1.0, 2.0]), np.zeros(2), **kwargs)
+        assert not result.success
+        assert result.nit > 0
 
 
 def test_single_unknown():
@@ -662,8 +654,8 @@ def test_empty_linear_solver_options(linear_solver):
     assert_array_equal(results[0].x, results[1].x)
 
 
-def test_curve_and_fixed_point_linear_solver_options():
-    """The other functions accept the options too."""
+def test_curve_linear_solver_options():
+    """`track_curve` accepts the options too."""
     options = {"restart": 10}
     curve = track_curve(
         lambda lam, x: x**3 + MATRIX @ x - lam,
@@ -672,14 +664,7 @@ def test_curve_and_fixed_point_linear_solver_options():
         linear_solver="iterative",
         linear_solver_options=options,
     )
-    point = fixed_point(
-        lambda x: x - 0.1 * fun(x),
-        np.zeros(N),
-        jac_sparsity=MATRIX,
-        linear_solver="iterative",
-        linear_solver_options=options,
-    )
-    assert_allclose(curve.x, point.x, rtol=1e-8)
+    assert_allclose(curve.x, root(fun, np.zeros(N), jac=jac).x, rtol=1e-8)
 
 
 def test_unsolvable_systems_reduce_the_step(monkeypatch):

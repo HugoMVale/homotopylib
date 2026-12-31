@@ -22,7 +22,6 @@ class Kind(enum.Enum):
     """Type of problem."""
 
     ROOT = enum.auto()
-    FIXED_POINT = enum.auto()
     CURVE = enum.auto()
 
 
@@ -95,9 +94,9 @@ def _finite[T](array: T) -> T:
 class Homotopy:
     r"""Homotopy map of a problem.
 
-    Points are vectors `y = (lam, x)`. For roots and fixed points, the map is
-    \(\rho(\lambda, x) = \lambda g(x) + (1 - \lambda)(x - x_0)\), with \(g(x) = f(x)\) and
-    \(g(x) = x - f(x)\), respectively. For curves, it is the function of the user.
+    Points are vectors `y = (lam, x)`. For roots, the map is
+    \(\rho(\lambda, x) = \lambda f(x) + (1 - \lambda)(x - x_0)\). For curves, it is the
+    function of the user.
 
     All the points and values are scaled: the user gets `x * x_scale`, and `fun` is
     divided by `fun_scale`. Only this class knows about the original variables.
@@ -121,7 +120,7 @@ class Homotopy:
     x_scale : F64Array or None
         Size of each unknown.
     fun_scale : F64Array or None
-        Size of each element of `fun`. It must be equal to `x_scale` for fixed points.
+        Size of each element of `fun`.
     fun_eps : float
         Relative precision of the values of `fun`, for finite differences.
 
@@ -233,8 +232,6 @@ class Homotopy:
         rho, drho_dlam = self._combine(y, value)
         jac = _finite(self._jacobian(y, value))
         lam = float(y[0])
-        if self.kind is Kind.FIXED_POINT:
-            return rho, Linearization(_finite(drho_dlam), jac, -lam, 1.0)
         return rho, Linearization(_finite(drho_dlam), jac, lam, 1.0 - lam)
 
     def derivatives(self, y: F64Array) -> Linearization:
@@ -290,13 +287,10 @@ class Homotopy:
         """Return the map and its derivative with respect to `lam`, given `fun(x)`."""
         x = y[1:]
         with np.errstate(all="ignore"):
-            if self.kind is Kind.FIXED_POINT:
-                drho_dlam = self.x0 - value
-            else:
-                drho_dlam = value - x + self.x0
+            drho_dlam = value - x + self.x0
             if y[0] == 1:
                 # The same, but without cancellation, which matters if `value` is small
-                rho = x - value if self.kind is Kind.FIXED_POINT else value
+                rho = value
             else:
                 rho = x - self.x0 + y[0] * drho_dlam
         if not is_finite(rho):

@@ -15,7 +15,7 @@ from problems import PROBLEMS, assert_same_path, brown_f, brown_jac, solve_and_r
 from scipy.optimize import OptimizeResult, OptimizeWarning
 
 import homotopylib
-from homotopylib import _solve, fixed_point, root, track_curve
+from homotopylib import _solve, root, track_curve
 from homotopylib._dense import DenseCorrector
 from homotopylib._homotopy import Homotopy, Kind
 from homotopylib._numerics import is_finite
@@ -79,7 +79,7 @@ def test_solution_is_accurate(n):
     assert_allclose(fun(result.x), 0.0, atol=1e-9)
 
 
-# Failures of `root` and `fixed_point`
+# Failures of `root`
 
 
 def test_step_limit():
@@ -530,10 +530,9 @@ def test_function_that_is_too_noisy():
     [
         (root, lambda x: 3 - x, "change the sign of `fun`"),
         (root, lambda x: np.tanh(x) + 2, "change the sign of `fun`"),
-        (fixed_point, lambda x: 2 * x - 3, "with `root`"),
         (track_curve, lambda lam, x: (0.5 - lam) * x - lam, "may not reach `lam = 1`"),
     ],
-    ids=["pole", "no solution", "fixed point", "curve"],
+    ids=["pole", "no solution", "curve"],
 )
 def test_hint_if_the_curve_goes_to_infinity(solve, fun, advice):
     """The message tells that `x` is very large, whatever the status."""
@@ -547,7 +546,6 @@ def test_hint_if_the_curve_goes_to_infinity(solve, fun, advice):
 def test_advice_if_the_curve_goes_to_infinity():
     """The advice of the hint gives the solution."""
     assert_allclose(root(lambda x: x - 3, 0.0).x, 3.0)
-    assert_allclose(root(lambda x: (2 * x - 3) - x, 0.0).x, 3.0)
 
 
 @pytest.mark.parametrize("sparsity", [None, np.eye(1)], ids=["dense", "sparse"])
@@ -573,7 +571,6 @@ def test_wrong_start_of_a_curve(sparsity):
         (Status.CORRECTOR_FAILED, Kind.CURVE, 1),
         # Every `x0` is a solution at `lam = 0`
         (Status.CORRECTOR_FAILED, Kind.ROOT, 0),
-        (Status.CORRECTOR_FAILED, Kind.FIXED_POINT, 0),
         # The message already explains the cause
         (Status.NONFINITE, Kind.CURVE, 0),
         (Status.RANK_LOSS, Kind.CURVE, 0),
@@ -621,21 +618,18 @@ def test_every_status_has_a_message():
 # Interface
 
 
-@pytest.mark.parametrize("solve", [root, fixed_point])
-def test_scalars_lists_and_args(solve):
+def test_scalars_lists_and_args():
     """Scalars, lists and extra arguments are accepted."""
-    shift = 1.0 if solve is root else 0.0
 
     def fun(x, a, b):
-        return [a * x[0] + b + shift]
+        return [a * x[0] + b]
 
     def jac(x, a, b):
         return a
 
-    a = 0.5
-    result = solve(fun, 0, (a, 3.0), jac=jac)
+    result = root(fun, 0, (0.5, 3.0), jac=jac)
     assert result.x.shape == (1,)
-    assert_allclose(result.x, -4.0 / a if solve is root else 3.0 / (1 - a))
+    assert_allclose(result.x, -6.0)
 
 
 def test_single_argument_without_tuple():
@@ -684,13 +678,16 @@ def test_arguments_are_copies():
     assert len({id(point) for point in points}) == result.nfev
 
 
-@pytest.mark.parametrize("solve", [root, fixed_point])
-def test_value_of_the_function(solve):
+def test_value_of_the_function():
     """The result has the value of the function at `x`, also after a failure."""
+
+    def fun(x):
+        return x - np.cos(x)
+
     for maxiter in (2, 1000):
-        result = solve(np.cos, [0.1, 0.2], maxiter=maxiter)
+        result = root(fun, [0.1, 0.2], maxiter=maxiter)
         assert result.success == (maxiter > 2)
-        assert_array_equal(result.fun, np.cos(result.x))
+        assert_array_equal(result.fun, fun(result.x))
 
 
 def test_value_of_the_curve():

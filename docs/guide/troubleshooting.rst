@@ -58,8 +58,7 @@ The solve can then end with almost any status, and the message says that ``x`` i
 >>> sol.success, "very large" in sol.message
 (False, True)
 
-First, change the sign of ``fun``, and of ``jac`` if you give it. This gives another curve. For
-`~homotopylib.fixed_point`, solve ``fun(x) - x = 0`` with `~homotopylib.root` instead:
+First, change the sign of ``fun``, and of ``jac`` if you give it. This gives another curve:
 
 >>> root(lambda x: -fun(x), 0.0).x
 array([3.])

@@ -18,8 +18,8 @@ Despite its name, `qs` is not quasi-Newton. Both solvers share the predictor, th
 control and the search for the point at `lambda = 1`; they differ only in linear algebra and
 corrector.
 
-The reference is the current modern Fortran code, not HOMPACK90. All three problem types are
-covered: zeros, fixed points, and user-defined homotopies.
+The reference is the current modern Fortran code, not HOMPACK90. Zeros and
+user-defined homotopies are covered. Fixed points need no function of their own (section 3).
 
 **Out of scope:** the normal-flow and ODE methods, `restart`, and complex unknowns.
 
@@ -61,12 +61,13 @@ root(fun, x0, args=(), *, jac=None, jac_sparsity=None, fun_eps=None, x_scale=Non
      maxiter=1000, callback=None, track_rtol=None, track_atol=None,
      min_step=None, max_step=None, min_factor=0.1, max_factor=7.0) -> OptimizeResult
 
-fixed_point(fun, x0, args=(), *, ...same keywords, except fun_scale...) -> OptimizeResult
-
 track_curve(rho, x0, args=(), *, ...same keywords, except fun_scale...) -> OptimizeResult
 ```
 
-- `root` solves `fun(x, *args) = 0`; `fixed_point` solves `fun(x, *args) = x`.
+- `root` solves `fun(x, *args) = 0`.
+- There is no counterpart of `find_fixed_point` of hompack-python. A fixed point of `g` is a zero of
+  `x - g(x)`, for which `root` follows exactly the same curve. The sign matters: `g(x) - x` gives
+  another curve, which often does not reach the solution, so the documentation shows the right form.
 - `track_curve` follows `rho(lam, x, *args) = 0` from `(0, x0)` to `lam = 1`. Its Jacobian
   returns the pair `(drho_dlam, drho_dx)`, as in hompack-python.
 - The function names follow SciPy, not hompack-python **[Q2]**.
@@ -302,8 +303,7 @@ at `lam = 1 - 1e-16`, unless a rounding error led exactly to 1.
   `(lam, x)`, so the curve and the control of the steps depend on the units. With `x_scale` and
   `fun_scale`, everything is computed with `x / x_scale` and `fun / fun_scale`. Only `Homotopy` knows
   the original variables, so all the kinds of Jacobian and both solvers work without changes. For
-  fixed points, `fun` has the scale of `x`. For curves, the size of `rho` does not matter, because
-  the equations are scaled in the linear algebra.
+  curves, the size of `rho` does not matter, because the equations are scaled in the linear algebra.
 
   The scales are constant. Scales that follow the Jacobian, as `x_scale='jac'` of `least_squares`,
   would change the curve along the way. `fun_scale` is not called `f_scale`, which has another
@@ -339,9 +339,9 @@ at `lam = 1 - 1e-16`, unless a rounding error led exactly to 1.
 ```
 src/homotopylib/
     __init__.py       public names
-    _solve.py         root, fixed_point, track_curve: validation and docstrings
+    _solve.py         root, track_curve: validation and docstrings
     _tracker.py       predictor, step-size control, main loop, search for lambda = 1
-    _homotopy.py      builds the map and its Jacobian for the three problem types; counters
+    _homotopy.py      builds the map and its Jacobian for both problem types; counters
     _dense.py         QR backend and quasi-Newton corrector (qf)
     _sparse.py        LU and GMRES backends, and Newton corrector (qs)
     _numdiff.py       finite differences, complex step, column grouping
@@ -394,7 +394,7 @@ Answered by Hugo on 2026-12-25.
 | | Question | Decision |
 |:--|:--|:--|
 | **Q1** | Form of AD support | Any AD tool through a callable, plus opt-in `'jax'` and `'autograd'` |
-| **Q2** | Function names | `root`, `fixed_point`, `track_curve` |
+| **Q2** | Function names | `root`, `track_curve`; `fixed_point` was removed on 2026-12-31 (section 3) |
 | **Q3** | Licence | MIT, the same as hompack |
 | **Q4** | GMRES option of `qs` | First after 0.1; later the same day, before 0.1 (section 5) |
 | **Q5** | Factor of 2 to 4 below Fortran for small, cheap problems | Accepted; stay pure Python |
