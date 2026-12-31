@@ -38,6 +38,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 | A6 Slow iterative solver | A5 | done |
 | A7 Wrong starting point of a curve | A6 | done |
 | A8 Remove `fixed_point` | A7 | done |
+| A9 Gaps in the tests | A8 | done |
 
 ## M0 Design and plan
 
@@ -262,6 +263,12 @@ dimensions are as fast as before.
 
 **Done when** `root` takes the steps of `find_fixed_point` of hompack on the same problems, with the same
 reference data.
+
+### A9 Gaps in the tests
+
+- [x] Tests of the backward error of equations whose terms are negligible
+
+**Done when** the tests notice if this case is not treated, or treated wrongly.
 
 ## Decision log
 
