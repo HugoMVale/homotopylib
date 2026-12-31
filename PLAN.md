@@ -37,6 +37,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 | A5 Curves that go to infinity | A4 | done |
 | A6 Slow iterative solver | A5 | done |
 | A7 Wrong starting point of a curve | A6 | done |
+| A8 Remove `fixed_point` | A7 | done |
 
 ## M0 Design and plan
 
@@ -253,6 +254,15 @@ dimensions are as fast as before.
 
 **Done when** a user with a wrong `x0` is told to check it.
 
+### A8 Remove `fixed_point`
+
+- [x] `fixed_point` is removed, with its code in the homotopy map
+- [x] The fixed-point test problems are solved with `root`, as `x - g(x)`
+- [x] The documentation shows how to find a fixed point, and that the sign matters
+
+**Done when** `root` takes the steps of `find_fixed_point` of hompack on the same problems, with the same
+reference data.
+
 ## Decision log
 
 | Date | Decision | Reason |
@@ -299,3 +309,4 @@ dimensions are as fast as before.
 | 2026-12-29 | Curves that go to infinity get a hint in the message, and not a status of their own or an early stop | The hint is only very likely, and the original failure is useful. An early stop saves only 11% of the evaluations, and loses large solutions in units that are not scaled |
 | 2026-12-29 | The preconditioner is improved after more than 100 GMRES iterations | Some solves needed hundreds of iterations for every system. A threshold of 30 makes large problems in three dimensions slower |
 | 2026-12-31 | `track_curve` neither checks nor corrects `x0`, but a failure of the first step gets a hint | Whether `rho(0, x0)` is small depends on its units. Newton steps at `lam = 0` could silently choose another solution, and hide a mistake of the user |
+| 2026-12-31 | `fixed_point` is removed; fixed points are found with `root`, as zeros of `x - g(x)` | Hugo: it is redundant. The curve and the steps are the same, but only with this sign, so the documentation says so |

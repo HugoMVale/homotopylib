@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     # The script that generates the reference data runs without the package
     from homotopylib._typing import F64Array
 
-type Kind = Literal["root", "fixed_point", "curve"]
+type Kind = Literal["root", "curve"]
 
 
 @dataclass(frozen=True, eq=False)
@@ -53,15 +53,15 @@ def brown_jac(x: F64Array) -> F64Array:
 
 
 def watson_f(x: F64Array) -> F64Array:
-    """Watson's fixed-point map, whose zero curve is long and has many turns."""
-    return np.exp(np.cos(np.arange(1, x.size + 1) * x.sum()))
+    """Zero of `x - g(x)`, where `g` is Watson's map. Its curve is long and winding."""
+    return x - np.exp(np.cos(np.arange(1, x.size + 1) * x.sum()))
 
 
 def watson_jac(x: F64Array) -> F64Array:
     """Jacobian of `watson_f`."""
     i = np.arange(1, x.size + 1)
-    column = -i * np.sin(i * x.sum()) * watson_f(x)
-    return np.repeat(column[:, None], x.size, axis=1)
+    column = i * np.sin(i * x.sum()) * np.exp(np.cos(i * x.sum()))
+    return np.eye(x.size) + np.repeat(column[:, None], x.size, axis=1)
 
 
 def coupled_f(x: F64Array) -> F64Array:
@@ -155,13 +155,13 @@ def _winding() -> Problem:
     )
 
     def fun(x: F64Array) -> F64Array:
-        return np.exp(np.cos(i * (sums @ x)))
+        return x - np.exp(np.cos(i * (sums @ x)))
 
     def jac(x: F64Array) -> sp.csr_array:
-        factor = -i * np.sin(i * (sums @ x)) * fun(x)
-        return sp.csr_array(sp.diags_array(factor) @ sums)
+        factor = i * np.sin(i * (sums @ x)) * np.exp(np.cos(i * (sums @ x)))
+        return sp.csr_array(sp.eye_array(n) + sp.diags_array(factor) @ sums)
 
-    return Problem("winding_sparse", "fixed_point", fun, jac, np.zeros(n), sums)
+    return Problem("winding_sparse", "root", fun, jac, np.zeros(n), sums)
 
 
 def _linear_curve() -> Problem:
@@ -185,10 +185,8 @@ PROBLEMS: dict[str, Problem] = {
         Problem("brown_2", "root", brown_f, brown_jac, np.zeros(2), None, _TRACK),
         Problem("brown_5", "root", brown_f, brown_jac, np.zeros(5), None, _TRACK),
         Problem("brown_5_defaults", "root", brown_f, brown_jac, np.zeros(5)),
-        Problem(
-            "watson_3", "fixed_point", watson_f, watson_jac, np.zeros(3), None, _TRACK
-        ),
-        Problem("watson_10", "fixed_point", watson_f, watson_jac, np.zeros(10)),
+        Problem("watson_3", "root", watson_f, watson_jac, np.zeros(3), None, _TRACK),
+        Problem("watson_10", "root", watson_f, watson_jac, np.zeros(10)),
         Problem("coupled", "root", coupled_f, coupled_jac, _COUPLED_X0, None, _COUPLED),
         Problem(
             "coupled_sparse",

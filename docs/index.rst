@@ -8,10 +8,9 @@ Methods like Newton's need a starting point close to the solution. A homotopy me
 a curve instead, from a problem with a known solution to the one of interest. This is slower,
 but it can succeed from starting points that are far from the solution.
 
-The library has three functions:
+The library has two functions:
 
 - :func:`~homotopylib.root` solves :math:`f(x) = 0`.
-- :func:`~homotopylib.fixed_point` solves :math:`f(x) = x`.
 - :func:`~homotopylib.track_curve` follows the solutions of any homotopy map
   :math:`\rho(\lambda, x) = 0`.
 

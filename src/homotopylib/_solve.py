@@ -26,7 +26,6 @@ _LARGE_GROWTH = 1e6
 
 _OTHER_CURVES = {
     Kind.ROOT: "change the sign of `fun`, or the starting point",
-    Kind.FIXED_POINT: "solve `fun(x) - x = 0` with `root`, or change the starting point",
     Kind.CURVE: "it may not reach `lam = 1`",
 }
 """What to do if the curve goes to infinity."""
@@ -203,9 +202,6 @@ def _solve(
     settings = _validate_settings(kind, x.size, **options)
     x_scales = _validate_scale(x_scale, "x_scale", x.size)
     fun_scales = _validate_scale(fun_scale, "fun_scale", x.size)
-    if kind is Kind.FIXED_POINT:
-        # `fun(x)` has the units of `x`
-        fun_scales = x_scales
     if x_scales is not None:
         with np.errstate(all="ignore"):
             x = x / x_scales
@@ -479,7 +475,6 @@ def root(
 
     See Also
     --------
-    fixed_point : Find a fixed point of a function.
     track_curve : Follow the curve of solutions of any homotopy map.
 
     Notes
@@ -488,6 +483,10 @@ def root(
     twice continuously differentiable and :math:`x \cdot f(x) \ge 0` on its surface.
     The sign of `fun` therefore matters: if a solve fails, it can be worth trying
     ``-fun(x)``.
+
+    To find a fixed point, where :math:`g(x) = x`, solve :math:`x - g(x) = 0`. The
+    condition above then holds if `g` maps the ball into itself. The opposite sign,
+    :math:`g(x) - x`, often fails.
 
     With finite differences, a Jacobian that loses rank may not be detected, and the solve
     may instead end with another status.
@@ -559,6 +558,11 @@ def root(
     >>> sol = root(lambda x: x**3 + A @ x - 1.0, np.zeros(n), jac_sparsity=A)
     >>> np.round(sol.x[[0, n // 2]], 6)
     array([0.756937, 1.      ])
+
+    A fixed point of the cosine:
+
+    >>> np.round(root(lambda x: x - np.cos(x), 0.0).x, 7)
+    array([0.7390851])
     """
     return _solve(
         Kind.ROOT,
@@ -570,130 +574,6 @@ def root(
         fun_eps,
         x_scale,
         fun_scale,
-        linear_solver,
-        linear_solver_options,
-        callback,
-        rtol=rtol,
-        atol=atol,
-        maxiter=maxiter,
-        track_rtol=track_rtol,
-        track_atol=track_atol,
-        min_step=min_step,
-        max_step=max_step,
-        min_factor=min_factor,
-        max_factor=max_factor,
-    )
-
-
-def fixed_point(
-    fun: Callable[..., ArrayLike],
-    x0: ArrayLike,
-    args: Any = (),
-    *,
-    jac: Callable[..., SparseLike] | JacobianMethod | None = None,
-    jac_sparsity: SparseLike | None = None,
-    fun_eps: float | None = None,
-    x_scale: ArrayLike | None = None,
-    linear_solver: LinearSolverName = "direct",
-    linear_solver_options: Mapping[str, Any] | None = None,
-    rtol: float = 1e-10,
-    atol: float = 1e-10,
-    maxiter: int = 1000,
-    callback: Callable[..., object] | None = None,
-    track_rtol: float | None = None,
-    track_atol: float | None = None,
-    min_step: float | None = None,
-    max_step: float | None = None,
-    min_factor: float = 0.1,
-    max_factor: float = 7.0,
-) -> OptimizeResult:
-    r"""Find a fixed point of a function with a homotopy method.
-
-    The solution of :math:`f(x) = x` is found by following the curve of solutions of
-
-    .. math:: \lambda (x - f(x)) + (1 - \lambda)(x - x_0) = 0
-
-    from :math:`x = x_0` at :math:`\lambda = 0` to :math:`\lambda = 1`.
-
-    Parameters
-    ----------
-    fun : callable
-        Function ``fun(x, *args)``, where ``x`` is an array of shape (n,). It must return
-        an array of shape (n,).
-    x0 : array_like
-        Starting point, of shape (n,).
-    args : tuple, optional
-        Extra arguments of `fun` and `jac`.
-    jac : callable or {'2-point', '3-point', 'cs', 'jax', 'autograd'}, optional
-        Jacobian ``jac(x, *args)`` of `fun`, of shape (n, n), or the way to approximate
-        it; see `root`. The default is '2-point'.
-    jac_sparsity : {array_like, sparse array}, optional
-        Sparsity pattern of the Jacobian, to approximate it with few evaluations; see
-        `root`.
-    fun_eps : float, optional
-        Relative precision of the values of `fun`. If they contain numerical noise, it is
-        critical to set it to about ``10**-n``, where ``n`` is the number of accurate
-        digits; see `root`.
-    x_scale : array_like, optional
-        Typical size of each unknown; see `root`. It also applies to `fun`.
-    linear_solver : {'direct', 'iterative'}, optional
-        Method that solves the linear systems if the Jacobian is sparse; see `root`.
-    linear_solver_options : dict, optional
-        Options of `linear_solver`; see `root`.
-    rtol : float, optional
-        Relative tolerance of the solution. The default is 1e-10.
-    atol : float, optional
-        Absolute tolerance of the solution. The default is 1e-10.
-    maxiter : int, optional
-        Maximum number of steps along the curve. The default is 1000.
-    callback : callable, optional
-        Function called after every step along the curve; see `root`.
-    track_rtol : float, optional
-        Relative tolerance of the points along the curve; see `root`.
-    track_atol : float, optional
-        Absolute tolerance of the points along the curve; see `root`.
-    min_step : float, optional
-        Minimum length of a step; see `root`.
-    max_step : float, optional
-        Maximum length of a step; see `root`.
-    min_factor : float, optional
-        Minimum ratio between the lengths of consecutive steps; see `root`.
-    max_factor : float, optional
-        Maximum ratio between the lengths of consecutive steps; see `root`.
-
-    Returns
-    -------
-    OptimizeResult
-        Solution and information about the solve; see `root` for the fields.
-
-    See Also
-    --------
-    root : Find a root of a function. It describes the method and the result.
-    track_curve : Follow the curve of solutions of any homotopy map.
-
-    Notes
-    -----
-    Convergence is guaranteed for almost all starting points inside a ball if `fun` is
-    twice continuously differentiable and maps that ball into itself.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> from homotopylib import fixed_point
-    >>> sol = fixed_point(np.cos, 0.0)
-    >>> np.round(sol.x, 7)
-    array([0.7390851])
-    """
-    return _solve(
-        Kind.FIXED_POINT,
-        fun,
-        x0,
-        args,
-        jac,
-        jac_sparsity,
-        fun_eps,
-        x_scale,
-        None,
         linear_solver,
         linear_solver_options,
         callback,
@@ -797,7 +677,6 @@ def track_curve(
     See Also
     --------
     root : Find a root of a function. It describes the method and the result.
-    fixed_point : Find a fixed point of a function.
 
     Notes
     -----

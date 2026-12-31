@@ -5,6 +5,4 @@ API reference
 
 .. autofunction:: root
 
-.. autofunction:: fixed_point
-
 .. autofunction:: track_curve

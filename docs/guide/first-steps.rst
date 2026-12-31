@@ -88,6 +88,22 @@ In a system, each equation can have the wrong sign. Write it so that it increase
 unknown: a balance of the concentration :math:`c` is better as *outflow - inflow + consumption*,
 which grows with :math:`c`, than as the opposite.
 
+Fixed points
+------------
+
+To find a fixed point, where :math:`g(x) = x`, solve :math:`x - g(x) = 0`:
+
+>>> sol = root(lambda x: x - np.cos(x), 0.0)
+>>> np.round(sol.x, 6)
+array([0.739085])
+
+Write it in this order, and not as :math:`g(x) - x`, whose curve often does not reach the solution.
+Convergence is guaranteed for almost every starting point inside a ball if :math:`g` maps the ball
+into itself.
+
+If you give the Jacobian, it is that of :math:`x - g(x)`: the identity minus the Jacobian of
+:math:`g`. A sparsity pattern must include the diagonal.
+
 Extra arguments
 ---------------
 

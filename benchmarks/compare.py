@@ -25,7 +25,7 @@ import hompack  # pyrefly: ignore[missing-import]
 import numpy as np
 import scipy.sparse as sp
 
-from homotopylib import fixed_point, root, track_curve
+from homotopylib import root, track_curve
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -108,16 +108,7 @@ def cases() -> list[Case]:
         result.append(Case(name, n, kind, ours, theirs))
 
     add_root("Brown", 5, "dense", brown_f, brown_jac)
-    start = np.zeros(10)
-    result.append(
-        Case(
-            "Watson",
-            10,
-            "dense",
-            partial(fixed_point, watson_f, start, jac=watson_jac),
-            partial(hompack.find_fixed_point, watson_f, start, jac=watson_jac),
-        )
-    )
+    add_root("Watson", 10, "dense", watson_f, watson_jac)
     for n in (200, 800):
         add_root("Random network", n, "dense", *random_network(n))
 

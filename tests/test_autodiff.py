@@ -17,7 +17,7 @@ from problems import PROBLEMS, laplacian
 from scipy.optimize import OptimizeWarning
 
 import homotopylib
-from homotopylib import fixed_point, root, track_curve
+from homotopylib import root, track_curve
 from homotopylib._autodiff import LIBRARIES, differentiate
 from homotopylib._homotopy import Kind
 from homotopylib._numdiff import Sparsity
@@ -58,7 +58,7 @@ def brown(xp, x):
 
 def watson(xp, x):
     """See `problems.watson_f`."""
-    return xp.exp(xp.cos(np.arange(1, len(x) + 1) * xp.sum(x)))
+    return x - xp.exp(xp.cos(np.arange(1, len(x) + 1) * xp.sum(x)))
 
 
 def coupled(xp, x):
@@ -80,7 +80,7 @@ def winding(xp, x):
     """See `problems._winding`."""
     n = len(x)
     sums = np.eye(n) + np.eye(n, k=1) + np.eye(n, k=-1)
-    return xp.exp(xp.cos(np.arange(1, n + 1) * (sums @ x)))
+    return x - xp.exp(xp.cos(np.arange(1, n + 1) * (sums @ x)))
 
 
 def linear_curve(xp, lam, x):
@@ -185,13 +185,16 @@ def test_duplicates_in_the_pattern(library):
     assert_allclose(jac.toarray(), np.diag([2.0, 4.0]))
 
 
-@pytest.mark.parametrize("sparsity", [None, np.eye(2)])
-def test_integers(jax, sparsity):
+@pytest.mark.parametrize("pattern", [None, np.eye(2)])
+def test_integers(jax, pattern):
     """The function can return a constant array of integers."""
-    result = fixed_point(
-        lambda x: jax.numpy.array([1, 2]), np.zeros(2), jac="jax", jac_sparsity=sparsity
+    sparsity = None if pattern is None else Sparsity(pattern, 2)
+    functions = differentiate(
+        "jax", Kind.ROOT, lambda x: jax.numpy.array([1, 2]), (), 2, sparsity
     )
-    assert_allclose(result.x, [1.0, 2.0])
+    assert_allclose(functions.fun(np.zeros(2)), [1.0, 2.0])
+    jac = functions.jac(np.zeros(2))
+    assert_allclose(jac if pattern is None else jac.toarray(), np.zeros((2, 2)))
 
 
 @pytest.mark.parametrize("sparse", [False, True])
@@ -236,8 +239,9 @@ def test_scalars_and_constants(library):
     """Scalars, integers and constants are accepted."""
     name, xp = library
     assert_allclose(root(lambda x: x[0] - 3, 0, jac=name).x, 3.0)
-    result = fixed_point(lambda x: np.array([1, 2]), np.zeros(2), jac=name)
-    assert_allclose(result.x, [1.0, 2.0])
+    functions = differentiate(name, Kind.ROOT, lambda x: np.array([1, 2]), (), 2, None)
+    assert_allclose(functions.fun(np.zeros(2)), [1.0, 2.0])
+    assert_allclose(functions.jac(np.zeros(2)), np.zeros((2, 2)))
 
 
 def test_wrong_shape(library):

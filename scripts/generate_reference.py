@@ -48,8 +48,9 @@ def solve(
             **common,
         )
     else:
-        solver = hompack.find_zero if problem.kind == "root" else hompack.find_fixed_point
-        result = solver(fun, problem.x0, jac=jac if analytical else None, **common)
+        result = hompack.find_zero(
+            fun, problem.x0, jac=jac if analytical else None, **common
+        )
     if not result.success:
         raise RuntimeError(f"{problem.name}: {result.message}")
     return {
