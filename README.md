@@ -1,5 +1,8 @@
 # homotopylib
 
+[![Test](https://github.com/HugoMVale/homotopylib/actions/workflows/test.yml/badge.svg)](https://github.com/HugoMVale/homotopylib/actions/workflows/test.yml)
+[![codecov](https://codecov.io/gh/HugoMVale/homotopylib/graph/badge.svg)](https://codecov.io/gh/HugoMVale/homotopylib)
+
 Globally convergent homotopy methods for systems of nonlinear equations, in Python, with NumPy and
 SciPy.
 
