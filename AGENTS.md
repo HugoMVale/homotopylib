@@ -2,10 +2,12 @@
 
 ## Start here
 
-- `docs/design.md` is the design, and `PLAN.md` tracks progress. Read both before changing code.
-- One milestone of `PLAN.md` is one branch and one pull request. Tick its boxes in the same pull
-  request, and do not start the next one before it is reviewed.
-- If the work departs from the design, update `docs/design.md` and the decision log of `PLAN.md`.
+- `specs/design.md` is the design, and `specs/PLAN.md` tracks progress. Read both before changing
+  code.
+- One milestone of `specs/PLAN.md` is one branch and one pull request. Tick its boxes in the same
+  pull request, and do not start the next one before it is reviewed.
+- If the work departs from the design, update `specs/design.md` and the decision log of
+  `specs/PLAN.md`.
 
 ## Project structure
 
