@@ -14,7 +14,7 @@ extensions = [
     "sphinx.ext.mathjax",
     "numpydoc",
 ]
-# The design and the notes for SciPy are for developers, and are written in Markdown
+# The notes for SciPy are for developers, and are written in Markdown
 source_suffix = {".rst": "restructuredtext"}
 exclude_patterns = ["_build"]
 html_static_path = ["_static"]
