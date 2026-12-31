@@ -11,13 +11,13 @@ from numpy.testing import assert_allclose, assert_array_equal
 from problems import brown_f, brown_jac
 from scipy.optimize import OptimizeWarning
 
-from homotopylib import _solve, fixed_point, root, track_curve
+from homotopylib import _solve, root, track_curve
 from homotopylib._homotopy import Kind
 from homotopylib._numdiff import METHODS
 from homotopylib._result import Status
 from homotopylib._tracker import Tracker
 
-FUNCTIONS = [root, fixed_point, track_curve]
+FUNCTIONS = [root, track_curve]
 
 DEFAULTS = {
     name: parameter.default

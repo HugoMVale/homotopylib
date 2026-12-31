@@ -5,7 +5,7 @@ import pytest
 import scipy.sparse as sp
 from numpy.testing import assert_allclose, assert_array_equal
 
-from homotopylib import fixed_point, root, track_curve
+from homotopylib import root, track_curve
 
 # Powers of two, so that scaling does not cause rounding errors
 X_SCALE = 2.0 ** np.array([-30, 0, 5, 40])
@@ -79,32 +79,6 @@ def test_root(mode):
         u = point.x / X_SCALE
         rho = point.lam * coupled(u) + (1 - point.lam) * (u - X0)
         assert_allclose(rho, 0.0, atol=1e-4)
-
-
-@pytest.mark.parametrize("jac", [None, "callable"])
-def test_fixed_point(jac):
-    """`x_scale` applies to the unknowns and to the function."""
-
-    def fun(u):
-        return 0.5 * np.cos(WEIGHTS @ u)
-
-    def fun_jac(u):
-        return -0.5 * np.sin(WEIGHTS @ u)[:, None] * WEIGHTS
-
-    options, scaled_options = {}, {}
-    if jac is not None:
-        options["jac"] = fun_jac
-        scaled_options["jac"] = lambda x: (
-            X_SCALE[:, None] * fun_jac(x / X_SCALE) / X_SCALE
-        )
-    expected = fixed_point(fun, X0, **options)
-    result = fixed_point(
-        lambda x: X_SCALE * fun(x / X_SCALE),
-        X0 * X_SCALE,
-        x_scale=X_SCALE,
-        **scaled_options,
-    )
-    assert_same_solve(result, expected)
 
 
 @pytest.mark.parametrize("mode", ["dense", "sparse", "2-point", "groups"])

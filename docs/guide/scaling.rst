@@ -54,9 +54,9 @@ tolerances ``rtol`` and ``atol``, the length of the steps, ``max_step``, and ``a
 result. With the scales above and ``atol=1e-10``, an error of 1e-8 K in the temperature is
 acceptable.
 
-`~homotopylib.fixed_point` has only ``x_scale``, because its function has the units of ``x``.
-`~homotopylib.track_curve` has only ``x_scale`` too, because the size of ``rho`` does not change its
-curve.
+`~homotopylib.track_curve` has only ``x_scale``, because the size of ``rho`` does not change its
+curve. For a fixed point, written as ``x - g(x)``, the equations have the units of ``x``, so give the
+same scale in ``x_scale`` and ``fun_scale``.
 
 Very small or large values
 --------------------------

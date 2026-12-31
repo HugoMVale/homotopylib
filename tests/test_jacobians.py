@@ -11,7 +11,7 @@ from numpy.testing import assert_allclose, assert_array_equal
 from problems import PROBLEMS, assert_same_path, brown_f, brown_jac, solve_and_record
 
 import homotopylib
-from homotopylib import fixed_point, root, track_curve
+from homotopylib import root, track_curve
 from homotopylib._numdiff import METHODS, Sparsity, approximate_jacobian
 from homotopylib._numerics import EPS
 
@@ -317,7 +317,6 @@ def noisy(fun, seed):
 NOISY_PROBLEMS = {
     # The solution is [2, 3]
     "root": (root, lambda x: x**3 + x - [10, 30]),
-    "fixed_point": (fixed_point, lambda x: x - (x**3 + x - [10, 30])),
     "curve": (track_curve, lambda lam, x: x**3 + x - lam * np.array([10, 30])),
 }
 

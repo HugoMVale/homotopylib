@@ -10,7 +10,6 @@ succeed from starting points that are far from the solution.
 | Function | Problem |
 |:--|:--|
 | `root` | `f(x) = 0` |
-| `fixed_point` | `f(x) = x` |
 | `track_curve` | `rho(lam, x) = 0`, from `lam = 0` to `lam = 1` |
 
 ## Installation
