@@ -1,7 +1,7 @@
 # Implementation plan
 
 This file is the single place where progress is tracked. The design is in
-[docs/design.md](docs/design.md).
+[design.md](design.md).
 
 **Current state:** all milestones are done, and the findings of the independent review are fixed.
 Version 0.1.0 is not released yet; when to do it is Hugo's decision.
@@ -11,7 +11,7 @@ Version 0.1.0 is not released yet; when to do it is Hugo's decision.
 - One milestone is one branch and one pull request, reviewed before the next one starts.
 - Boxes are ticked in the same pull request that does the work.
 - A milestone is finished only when its **Done when** condition holds and CI is green.
-- Changes to the design are made in `docs/design.md` in the same pull request, and listed in
+- Changes to the design are made in `specs/design.md` in the same pull request, and listed in
   the [decision log](#decision-log).
 
 | Milestone | Depends on | Status |
