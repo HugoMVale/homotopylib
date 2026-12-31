@@ -51,7 +51,21 @@ jobs:
       # Without `--upgrade`, the versions of `uv.lock` would be used
       - run: uv sync --upgrade --resolution ${{ matrix.resolution }}
       - run: uv pip list
-      - run: uv run --no-sync pytest --cov
+      - name: Run tests and collect coverage
+        run: >-
+          uv run --no-sync pytest --cov --cov-report=term --cov-report=xml
+          --junitxml=junit.xml -o junit_family=legacy
+      - name: Upload coverage to Codecov
+        if: ${{ matrix.python-version == '3.12' }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+      - name: Upload test results to Codecov
+        if: ${{ matrix.python-version == '3.12' && !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
 
   autodiff:
     name: Automatic differentiation
@@ -64,7 +78,21 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.2
       - run: uv sync --upgrade --group autodiff
       - run: uv run --no-sync python -c "import autograd, jax"
-      - run: uv run --no-sync pytest tests/test_autodiff.py
+      - name: Run tests and collect coverage
+        run: >-
+          uv run --no-sync pytest tests/test_autodiff.py --cov --cov-report=term
+          --cov-report=xml --junitxml=junit.xml -o junit_family=legacy
+      # Codecov merges this report with the one of the job `test`
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+      - name: Upload test results to Codecov
+        if: ${{ !cancelled() }}
+        uses: codecov/codecov-action@v7
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}
+          report_type: test_results
 
   docs:
     name: Documentation
